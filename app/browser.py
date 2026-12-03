@@ -18,7 +18,7 @@ VIEWPORT = {"width": 1280, "height": 800}
 # in the screencast and in the headed window.
 CURSOR_SCRIPT = """
 (() => {
-  if (window.__dsCursor) return;
+  if (window.top !== window || window.__dsCursor) return;  // top page only: never touch captcha iframes
   window.__dsCursor = true;
   const mount = () => {
     if (!document.body) return setTimeout(mount, 50);
