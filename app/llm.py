@@ -52,7 +52,7 @@ class LLMClient:
     async def _chat(
         self,
         messages: list[dict[str, Any]],
-        max_tokens: int = 500,
+        max_tokens: int = 1200,
         temperature: float = 0.8,
     ) -> str:
         payload: dict[str, Any] = {
@@ -68,7 +68,8 @@ class LLMClient:
                     f"{self.preset.name} API error ({resp.status_code}): {resp.text[:300]}"
                 )
             data = resp.json()
-            return data["choices"][0]["message"]["content"]
+            msg = data["choices"][0]["message"]
+            return (msg.get("content") or msg.get("reasoning") or "").strip()
 
     async def evaluate_post(
         self,
@@ -123,7 +124,7 @@ class LLMClient:
         ]
 
         try:
-            raw = await self._chat(messages, max_tokens=450, temperature=0.85)
+            raw = await self._chat(messages, max_tokens=1200, temperature=0.85)
         except RuntimeError as exc:
             # Fallback to text-only if the selected model does not support vision inputs
             if screenshot_bytes and any(
@@ -137,7 +138,7 @@ class LLMClient:
                         "content": user_text + "\n(Note: vision unavailable for this model; judge from text.)",
                     },
                 ]
-                raw = await self._chat(fallback_messages, max_tokens=450, temperature=0.85)
+                raw = await self._chat(fallback_messages, max_tokens=1200, temperature=0.85)
             else:
                 raise
 
@@ -213,7 +214,7 @@ class LLMClient:
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            max_tokens=500,
+            max_tokens=1200,
             temperature=0.9,
         )
         try:

@@ -20,6 +20,6 @@ services:
       - key: NVIDIA_API_KEY
         sync: false
       - key: OPENROUTER_MODEL
-        value: google/gemma-3-27b-it:free
+        value: nvidia/nemotron-3.5-super-vl:free
       - key: NVIDIA_MODEL
         value: meta/llama-3.2-11b-vision-instruct
