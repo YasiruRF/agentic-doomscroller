@@ -14,7 +14,8 @@ POSTS_DIR.mkdir(parents=True, exist_ok=True)
 SCREENSHOTS_DIR = DATA_DIR / "screenshots"
 SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "memory.db"
-STORAGE_STATE_PATH = DATA_DIR / "storage_state.json"
+STORAGE_STATE_PATH = DATA_DIR / "storage_state.json"  # legacy / imported cookies, migrated into the profile
+PROFILE_DIR = DATA_DIR / "ig_profile"  # persistent Chromium profile (login survives restarts)
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,12 @@ def get_api_key(provider: str, override_key: str | None = None) -> str:
 
 
 def get_headless() -> bool:
-    return os.getenv("HEADLESS", "true").lower() not in ("false", "0", "no")
+    return os.getenv("HEADLESS", "false").lower() not in ("false", "0", "no")
+
+
+def get_browser_channel() -> str | None:
+    """'chrome' uses installed Google Chrome (plays H.264 reels); empty = Playwright's bundled Chromium."""
+    return os.getenv("BROWSER_CHANNEL", "").strip() or None
 
 
 def get_instagram_credentials() -> tuple[str, str]:

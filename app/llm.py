@@ -10,6 +10,31 @@ import httpx
 from app.config import PROVIDERS, Persona
 
 
+REEL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "visual_summary": {"type": "string"},
+        "thought": {"type": "string"},
+        "interest_score": {"type": "integer"},
+        "dopamine_delta": {"type": "integer"},
+        "action": {"type": "string", "enum": ["skip", "like", "comment", "like_and_comment"]},
+        "comment_text": {"type": "string"},
+        "watch_seconds": {"type": "integer"},
+        "topics": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "visual_summary", "thought", "interest_score", "dopamine_delta",
+        "action", "comment_text", "watch_seconds", "topics",
+    ],
+}
+
+
+def _num(value: Any, default: int) -> int:
+    """Lenient int parse: small models return '7/10', '+5', 7.5, etc."""
+    m = re.search(r"-?\d+(?:\.\d+)?", str(value if value is not None else ""))
+    return int(float(m.group())) if m else default
+
+
 def _extract_json(raw: str) -> dict[str, Any]:
     """Robustly extract a JSON object from LLM output (handles markdown fences and stray text)."""
     text = raw.strip()
@@ -54,6 +79,7 @@ class LLMClient:
         messages: list[dict[str, Any]],
         max_tokens: int = 1200,
         temperature: float = 0.8,
+        schema: dict[str, Any] | None = None,
     ) -> str:
         payload: dict[str, Any] = {
             "model": self.model,
@@ -61,6 +87,14 @@ class LLMClient:
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
+        if self.provider == "local":
+            # Ollama: force valid JSON so the small model can't ramble
+            payload["response_format"] = (
+                {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}
+                if schema
+                else {"type": "json_object"}
+            )
+            payload["max_tokens"] = min(max_tokens, 400)
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(self.endpoint, headers=self._headers(), json=payload)
             if resp.status_code >= 400:
@@ -79,8 +113,9 @@ class LLMClient:
         author: str,
         caption: str,
         screenshot_bytes: bytes | None = None,
+        audio: str = "",
     ) -> dict[str, Any]:
-        """Look at an Instagram post (screenshot + metadata) and decide how to react."""
+        """Look at an Instagram reel (one video frame + metadata) and decide how to react."""
         system = (
             f"{persona.system_prompt}\n\n"
             f"Your comment style: {persona.comment_style}\n"
@@ -93,8 +128,10 @@ class LLMClient:
             '  "dopamine_delta": integer between -15 and +20,\n'
             '  "action": "skip" | "like" | "comment" | "like_and_comment",\n'
             '  "comment_text": "string if commenting, otherwise empty string",\n'
+            '  "watch_seconds": 2 to 20 integer (how long you keep watching before swiping),\n'
             '  "topics": ["1 to 3 short lowercase topic tags"]\n'
             "}\n"
+            "You are swiping through Instagram Reels. Boring reels get 2-4 seconds, great ones 12-20. "
             "Be selective! Most posts should be 'skip' or 'like'. Only comment when you have something "
             "genuinely witty or relevant to say (roughly 20-35% of posts)."
         )
@@ -103,6 +140,7 @@ class LLMClient:
             f"Current dopamine level: {dopamine}/100.\n"
             f"Post author: @{author or 'unknown'}\n"
             f"Extracted caption/text: {caption[:600] if caption else '(none visible)'}\n"
+            f"Audio: {audio or '(unknown)'}\n"
             "Analyze the screenshot (if provided) and metadata, then return the JSON decision."
         )
 
@@ -124,7 +162,7 @@ class LLMClient:
         ]
 
         try:
-            raw = await self._chat(messages, max_tokens=1200, temperature=0.85)
+            raw = await self._chat(messages, max_tokens=1200, temperature=0.85, schema=REEL_SCHEMA)
         except RuntimeError as exc:
             # Fallback to text-only if the selected model does not support vision inputs
             if screenshot_bytes and any(
@@ -166,10 +204,11 @@ class LLMClient:
         return {
             "visual_summary": str(parsed.get("visual_summary", "Instagram post"))[:240],
             "thought": str(parsed.get("thought", "..."))[:320],
-            "interest_score": max(1, min(10, int(parsed.get("interest_score", 5)))),
-            "dopamine_delta": max(-15, min(20, int(parsed.get("dopamine_delta", 0)))),
+            "interest_score": max(1, min(10, _num(parsed.get("interest_score"), 5))),
+            "dopamine_delta": max(-15, min(20, _num(parsed.get("dopamine_delta"), 0))),
             "action": action,
             "comment_text": comment_text[:220],
+            "watch_seconds": max(2, min(20, _num(parsed.get("watch_seconds"), 6))),
             "topics": [
                 str(t).strip().lower()[:30]
                 for t in (parsed.get("topics") or ["instagram"])[:3]

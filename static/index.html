@@ -195,10 +195,12 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
 .tag{align-self:flex-start;font-size:11px;font-weight:600;padding:3px 8px;border-radius:6px}
 .tag.ok{background:rgba(48,209,88,.15);color:var(--green)}.tag.d{background:rgba(255,159,10,.15);color:var(--orange)}
 
-/* remote */
-.remote{position:relative;width:min(860px,calc(100vw - 80px));aspect-ratio:1280/800;max-height:calc(100vh - 260px);border-radius:12px;overflow:hidden;background:#0b0b0c;border:1px solid var(--hair);display:grid;place-items:center;color:var(--t3)}
-.remote img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;cursor:crosshair;opacity:0;transition:opacity .4s var(--ease)}
-.remote img.show{opacity:1}
+/* live view */
+.view.human{outline:2px solid var(--orange);outline-offset:-2px;cursor:default}
+.view.human img{cursor:default}
+.view:focus{outline-color:var(--orange)}
+.ctl{position:absolute;top:10px;right:10px;font-size:11px;padding:3px 9px;border-radius:999px;background:rgba(30,30,32,.75);backdrop-filter:blur(20px);color:var(--t2);pointer-events:none}
+.view.human .ctl{color:var(--orange)}
 .ripple{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:2px solid var(--blue);pointer-events:none;animation:rip .6s var(--ease) forwards}
 @keyframes rip{from{transform:scale(.2);opacity:1}to{transform:scale(1.6);opacity:0}}
 .hstack{display:flex;gap:8px;align-items:center}
@@ -266,14 +268,17 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
   <main class="panel stage">
     <div class="bar">
       <div class="status"><i class="dot" id="dot"></i><span id="statusText">Connecting…</span></div>
+      <button class="btn" id="openBtn" onclick="openBrowser()">Open browser</button>
+      <button class="btn" id="ctlBtn" onclick="toggleControl()">Take control</button>
       <button class="pill warn" id="sessPill" onclick="openSheet('login')">IG not logged in</button>
     </div>
-    <div class="view">
+    <div class="view" id="view" tabindex="0">
       <div class="ph" id="ph">
         <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10.5 18.5h3"/></svg>
-        <b>Nothing on screen yet</b>Start a session to watch the agent scroll.
+        <b>Nothing on screen yet</b>Open the browser or start a session to see it live.
       </div>
-      <img id="viewImg" alt="Live viewport" />
+      <img id="viewImg" alt="Live viewport" draggable="false" />
+      <span class="ctl" id="ctlTag">AI driving</span>
       <div class="caption" id="caption"></div>
     </div>
   </main>
@@ -336,14 +341,11 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
     <div class="sh"><div><h2>Instagram Session</h2><p>Use a dedicated or burner account.</p></div>
       <div class="hstack"><div class="seg" id="loginSeg" style="margin:0;width:220px"></div>
       <button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div></div>
-    <div class="sb" id="loginRemote">
-      <div class="remote" id="remoteBox"><span id="remotePh">Launch the sandbox browser to begin</span><img id="remoteImg" alt="Remote browser" onclick="remoteClick(event)" /></div>
+    <div class="sb" id="loginRemote" style="width:460px">
+      <p style="color:var(--t2);font-size:12px">Easiest: click <b>Open browser</b>, then <b>Take control</b> and log in directly in the live view. The login is kept in a persistent browser profile.</p>
       <div class="hstack">
-        <button class="btn blue" onclick="autoLoginEnv()">Auto-login (.env)</button>
-        <button class="btn" onclick="openRemote()">Launch browser</button>
-        <input class="in" id="typeIn" placeholder="Click a field above, then type here…" style="flex:1;height:30px;border-radius:999px" onkeydown="if(event.key==='Enter'){event.preventDefault();remoteType(true)}" />
-        <button class="btn" onclick="remoteType(false)">Type</button>
-        <button class="btn" onclick="saveRemote()">Save session</button>
+        <button class="btn blue" onclick="closeSheet();openBrowser(true)">Log in via live view</button>
+        <button class="btn" onclick="autoLoginEnv()">Try auto-login (.env)</button>
       </div>
       <div class="hint" id="remoteHint"></div>
     </div>
@@ -365,7 +367,7 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const S = {cfg:null, provider:'local', feed:'instagram', persona:null, model:'', apiKey:'', maxPosts:6,
+const S = {cfg:null, provider:'local', feed:'instagram', persona:null, model:'', apiKey:'', maxPosts:20,
   dryRun:true, autoPost:true, running:false, thoughts:[], posts:[], pIdx:0, tIdx:0, sheet:null};
 
 /* ---------- primitives ---------- */
@@ -424,8 +426,8 @@ async function init(){
   S.persona = S.cfg.personas[0]?.id;
   const provs = Object.entries(S.cfg.providers).map(([k,v]) => [k, v.name.replace(/ NIM$/,'')]);
   segment($('provSeg'), provs, S.provider, v => { S.provider = v; onProvider(); });
-  segment($('feedSeg'), [['instagram','Instagram'],['simulated','Simulated']], S.feed, v => S.feed = v);
-  segment($('loginSeg'), [['remote','Remote'],['import','Import JSON']], 'remote', v => {
+  segment($('feedSeg'), [['instagram','Reels'],['simulated','Simulated']], S.feed, v => S.feed = v);
+  segment($('loginSeg'), [['remote','Live login'],['import','Import JSON']], 'remote', v => {
     $('loginRemote').style.display = v==='remote' ? '' : 'none';
     $('loginImport').style.display = v==='import' ? '' : 'none';
     $('loginImport').classList.remove('fade'); void $('loginImport').offsetWidth; $(v==='remote'?'loginRemote':'loginImport').classList.add('fade');
@@ -435,6 +437,7 @@ async function init(){
   applyState(S.cfg.state);
   await refreshMemory();
   connect();
+  connectView();
 }
 
 function onProvider(){
@@ -454,7 +457,7 @@ function syncLabels(){
   $('personaLbl').textContent = p ? p.name : '—';
   $('postsLbl').textContent = S.maxPosts;
 }
-function stepPosts(d){ S.maxPosts = Math.min(30, Math.max(1, S.maxPosts + d)); syncLabels(); }
+function stepPosts(d){ S.maxPosts = Math.min(200, Math.max(1, S.maxPosts + d * (S.maxPosts >= 20 ? 5 : 1))); syncLabels(); }
 function toggle(k, el){ S[k] = !S[k]; el.classList.toggle('on', S[k]); }
 
 function openPersonaMenu(btn){
@@ -496,7 +499,7 @@ function applyState(st){
   setRunning(!!st.running);
   setDopamine(st.dopamine ?? 50);
   setNum('stPosts', st.posts_seen ?? 0); setNum('stLikes', st.likes ?? 0); setNum('stComments', st.comments ?? 0);
-  if (st.last_screenshot_b64) showView(st.last_screenshot_b64);
+  setControl(st.control || 'ai');
 }
 function setDopamine(v){
   v = Math.max(0, Math.min(100, Math.round(v)));
@@ -504,10 +507,11 @@ function setDopamine(v){
   $('dopVal').textContent = v;
   $('dopMood').textContent = v >= 80 ? 'Hooked' : v >= 60 ? 'Buzzing' : v >= 40 ? 'Neutral' : v >= 20 ? 'Bored' : 'Numb';
 }
-function showView(b64){
-  const img = $('viewImg');
-  img.onload = () => { img.classList.add('show'); $('ph').style.opacity = 0; };
-  img.src = `data:image/jpeg;base64,${b64}`;
+let frameUrl = null;
+function showFrame(blob){
+  const img = $('viewImg'), url = URL.createObjectURL(blob);
+  img.onload = () => { img.classList.add('show'); $('ph').style.opacity = 0; if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = url; };
+  img.src = url;
 }
 
 /* ---------- thoughts ---------- */
@@ -569,6 +573,8 @@ function connect(){
     switch (m.type) {
       case 'state': applyState(m.state); break;
       case 'status': setStatus(m.text); break;
+      case 'control': setControl(m.control); break;
+      case 'needs_login': setControl('human'); toast(m.text); $('view').focus(); break;
       case 'session_start':
         setRunning(true);
         addThought({kind:'start', title:`Session #${m.session_id}`, tag: m.dry_run ? 'Dry run' : 'Live',
@@ -576,7 +582,6 @@ function connect(){
         break;
       case 'scroll_event':
         setDopamine(m.dopamine); setNum('stPosts', m.step);
-        if (m.screenshot_b64) showView(m.screenshot_b64);
         showCaption(m);
         addThought({action:m.action, title:'@'+m.author, tag:`${m.action} · ${m.interest_score}/10`, body:m.thought, quote:true,
           visual:m.visual_summary, comment:m.comment_text, topics:m.topics || []});
@@ -588,7 +593,6 @@ function connect(){
         refreshMemory();
         break;
       case 'error':
-        if (m.screenshot_b64) showView(m.screenshot_b64);
         addThought({kind:'error', title:'Error', tag:'Error', body:m.text});
         toast(m.text);
         break;
@@ -652,46 +656,69 @@ async function publishPost(id){
   await refreshMemory(); renderPost(0); openSheet('dispatch');
 }
 
-/* ---------- remote login ---------- */
-function showRemote(d){
-  if (!d.screenshot_b64) return;
-  const img = $('remoteImg');
-  img.onload = () => { img.classList.add('show'); $('remotePh').style.opacity = 0; };
-  img.src = `data:image/jpeg;base64,${d.screenshot_b64}`;
-  $('remoteHint').textContent = d.logged_in ? 'Looks logged in — save the session to keep it.' : 'Click a field in the screenshot, then type below.';
+/* ---------- live view ---------- */
+const VW = 1280, VH = 800;
+let ws = null, human = false, lastMove = 0;
+function connectView(){
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/viewport`);
+  ws.binaryType = 'blob';
+  ws.onmessage = ev => showFrame(ev.data);
+  ws.onclose = () => setTimeout(connectView, 1500);
 }
-async function openRemote(){
-  $('remoteHint').textContent = 'Launching Chromium in the sandbox…';
-  showRemote(await (await fetch('/api/browser/open', {method:'POST'})).json());
+function send(ev){ if (human && ws && ws.readyState === 1) ws.send(JSON.stringify(ev)); }
+function setControl(who){
+  human = who === 'human';
+  $('view').classList.toggle('human', human);
+  $('ctlBtn').textContent = human ? 'Hand to AI' : 'Take control';
+  $('ctlBtn').className = human ? 'btn blue' : 'btn';
+  $('ctlTag').textContent = human ? 'You are driving' : 'AI driving';
 }
+async function toggleControl(){
+  const who = human ? 'ai' : 'human';
+  await fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({who})});
+  setControl(who);
+  if (who === 'human') $('view').focus();
+}
+async function openBrowser(takeOver){
+  setStatus('Launching browser…');
+  if (ws && ws.readyState === 1) ws.close();  // reconnect so the first frame arrives once the browser is up
+  const d = await (await fetch('/api/browser/open', {method:'POST'})).json();
+  setStatus(d.logged_in ? 'Browser open — logged in' : 'Browser open — not logged in');
+  setSession(d.logged_in);
+  if (takeOver && !human) await toggleControl();
+}
+// Map a mouse event on the contained <img> to browser viewport coordinates
+function vpPoint(e){
+  const img = $('viewImg'), r = img.getBoundingClientRect();
+  const scale = Math.min(r.width / VW, r.height / VH);
+  const w = VW * scale, h = VH * scale, ox = r.left + (r.width - w) / 2, oy = r.top + (r.height - h) / 2;
+  const x = (e.clientX - ox) / scale, y = (e.clientY - oy) / scale;
+  return (x < 0 || y < 0 || x > VW || y > VH) ? null : {x, y};
+}
+(function bindView(){
+  const v = $('view'), BTN = ['left','middle','right'];
+  v.addEventListener('mousemove', e => { const now = performance.now(); if (now - lastMove < 33) return; lastMove = now; const p = vpPoint(e); if (p) send({t:'move', ...p}); });
+  v.addEventListener('mousedown', e => { if (!human) return; e.preventDefault(); v.focus(); const p = vpPoint(e); if (p) send({t:'down', button:BTN[e.button]||'left', ...p}); });
+  v.addEventListener('mouseup', e => { const p = vpPoint(e); if (p) send({t:'up', button:BTN[e.button]||'left', ...p}); });
+  v.addEventListener('contextmenu', e => { if (human) e.preventDefault(); });
+  v.addEventListener('wheel', e => { if (!human) return; e.preventDefault(); const p = vpPoint(e); if (p) send({t:'wheel', dx:e.deltaX, dy:e.deltaY, ...p}); }, {passive:false});
+  v.addEventListener('paste', e => { if (!human) return; e.preventDefault(); send({t:'text', text:e.clipboardData.getData('text')}); });
+  v.addEventListener('keydown', e => {
+    if (!human) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') return;  // let the paste event fire
+    e.preventDefault();
+    const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.metaKey && 'Meta'].filter(Boolean);
+    if (e.key.length === 1 && !mods.length) send({t:'text', text:e.key});
+    else if (!['Control','Alt','Meta','Shift'].includes(e.key)) send({t:'key', key:[...mods, e.shiftKey && e.key.length > 1 ? 'Shift' : null, e.key === ' ' ? 'Space' : e.key].filter(Boolean).join('+')});
+  });
+})();
 async function autoLoginEnv(){
-  $('remoteHint').textContent = 'Auto-logging into Instagram using .env credentials…';
+  $('remoteHint').textContent = 'Trying auto-login with .env credentials… watch the live view.';
   const res = await fetch('/api/browser/auto-login', {method:'POST'});
   const d = await res.json().catch(() => ({}));
-  if (!res.ok) { $('remoteHint').textContent = d.detail || 'Auto-login failed'; toast(d.detail || 'Auto-login failed'); return; }
-  showRemote(d);
-  $('remoteHint').textContent = d.message || (d.ok ? 'Logged in!' : 'Check viewport');
-  if (d.ok) { setSession(true); toast('Logged into Instagram!'); }
-}
-async function remoteClick(ev){
-  const img = ev.currentTarget, r = img.getBoundingClientRect();
-  const rip = document.createElement('span'); rip.className = 'ripple';
-  rip.style.left = (ev.clientX - r.left) + 'px'; rip.style.top = (ev.clientY - r.top) + 'px';
-  $('remoteBox').appendChild(rip); setTimeout(() => rip.remove(), 650);
-  // map rendered coords to the 1280x800 Playwright viewport
-  const x = ((ev.clientX - r.left) / r.width) * 1280, y = ((ev.clientY - r.top) / r.height) * 800;
-  showRemote(await (await fetch('/api/browser/click', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({x, y})})).json());
-  $('typeIn').focus();
-}
-async function remoteType(enter){
-  const inp = $('typeIn'), text = inp.value; inp.value = '';
-  showRemote(await (await fetch('/api/browser/type', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text, press_enter:enter})})).json());
-}
-async function saveRemote(){
-  const d = await (await fetch('/api/browser/save-session', {method:'POST'})).json();
-  setSession(d.ok);
-  $('remoteHint').textContent = d.ok ? `Session saved to persistent disk (logged_in=${d.logged_in}).` : 'Could not save session.';
-  if (d.ok) toast('Instagram session saved');
+  const msg = res.ok ? d.message : (d.detail || 'Auto-login failed');
+  $('remoteHint').textContent = msg; toast(msg);
+  if (d.ok) setSession(true);
 }
 async function importSession(){
   const res = await fetch('/api/browser/upload-session', {method:'POST', headers:{'Content-Type':'application/json'},

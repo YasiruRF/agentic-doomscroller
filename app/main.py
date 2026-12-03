@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -42,20 +41,10 @@ class StartSessionRequest(BaseModel):
     model: str | None = Field(default=None)
     api_key: str | None = Field(default=None)
     persona_id: str = Field(default="cynical_meme_critic")
-    max_posts: int = Field(default=8, ge=1, le=40)
+    max_posts: int = Field(default=20, ge=1, le=200)
     dry_run: bool = Field(default=True)
     auto_post_after: bool = Field(default=True)
     feed_mode: str = Field(default="instagram")  # "instagram" | "simulated"
-
-
-class BrowserClickRequest(BaseModel):
-    x: float
-    y: float
-
-
-class BrowserTypeRequest(BaseModel):
-    text: str = ""
-    press_enter: bool = False
 
 
 class UploadSessionRequest(BaseModel):
@@ -182,82 +171,62 @@ async def publish_generated_post(post_id: int) -> dict[str, Any]:
     return {"ok": ok, "message": msg}
 
 
-# --- Interactive Remote Browser Login Endpoints ---
+# --- Live browser: launch, auto-login, control handoff, viewport stream ---
+@app.post("/api/browser/open")
+async def browser_open() -> dict[str, Any]:
+    if not agent.is_running:
+        await browser.goto("https://www.instagram.com/")
+    return {"ok": True, "logged_in": await browser.is_logged_in()}
+
+
 @app.post("/api/browser/auto-login")
 async def browser_auto_login() -> dict[str, Any]:
     if agent.is_running:
         raise HTTPException(status_code=409, detail="Stop the active scroll session first.")
     ig_user, ig_pass = get_instagram_credentials()
     if not ig_user or not ig_pass:
-        raise HTTPException(
-            status_code=400,
-            detail="Set INSTAGRAM_USERNAME and INSTAGRAM_PASSWORD in .env first.",
-        )
+        raise HTTPException(status_code=400, detail="Set INSTAGRAM_USERNAME and INSTAGRAM_PASSWORD in .env first.")
     ok, msg = await browser.auto_login(ig_user, ig_pass)
-    shot = await browser.screenshot_bytes(quality=70)
-    return {
-        "ok": ok,
-        "message": msg,
-        "logged_in": ok,
-        "screenshot_b64": base64.b64encode(shot).decode("ascii"),
-    }
+    return {"ok": ok, "message": msg, "logged_in": ok}
 
 
-@app.post("/api/browser/open")
-async def browser_open() -> dict[str, Any]:
-    if agent.is_running:
-        raise HTTPException(status_code=409, detail="Stop the active scroll session first.")
-    url = await browser.goto("https://www.instagram.com/accounts/login/")
-    shot = await browser.screenshot_bytes(quality=70)
-    return {
-        "ok": True,
-        "url": url,
-        "logged_in": await browser.is_logged_in(),
-        "screenshot_b64": base64.b64encode(shot).decode("ascii"),
-    }
+class ControlRequest(BaseModel):
+    who: str = Field(pattern="^(ai|human)$")
 
 
-@app.get("/api/browser/screenshot")
-async def browser_screenshot() -> dict[str, Any]:
-    shot = await browser.screenshot_bytes(quality=70)
-    return {
-        "ok": True,
-        "logged_in": await browser.is_logged_in(),
-        "screenshot_b64": base64.b64encode(shot).decode("ascii"),
-    }
+@app.post("/api/control")
+async def set_control(req: ControlRequest) -> dict[str, Any]:
+    await agent.set_control(req.who)
+    return {"ok": True, "control": agent.state["control"]}
 
 
-@app.post("/api/browser/click")
-async def browser_click(req: BrowserClickRequest) -> dict[str, Any]:
-    await browser.click_at(req.x, req.y)
-    shot = await browser.screenshot_bytes(quality=70)
-    return {
-        "ok": True,
-        "logged_in": await browser.is_logged_in(),
-        "screenshot_b64": base64.b64encode(shot).decode("ascii"),
-    }
+@app.websocket("/ws/viewport")
+async def viewport_ws(ws: WebSocket) -> None:
+    """Binary JPEG frames out; JSON mouse/keyboard events in (applied only when the human has control)."""
+    await ws.accept()
+    queue = browser.subscribe_frames()
 
+    async def pump_frames() -> None:
+        if browser.is_running:
+            await ws.send_bytes(await browser.snapshot_frame())
+        while True:
+            await ws.send_bytes(await queue.get())
 
-@app.post("/api/browser/type")
-async def browser_type(req: BrowserTypeRequest) -> dict[str, Any]:
-    if req.text:
-        await browser.type_text(req.text)
-    if req.press_enter:
-        await browser.press_key("Enter")
-    await asyncio.sleep(0.8)
-    shot = await browser.screenshot_bytes(quality=70)
-    return {
-        "ok": True,
-        "logged_in": await browser.is_logged_in(),
-        "screenshot_b64": base64.b64encode(shot).decode("ascii"),
-    }
-
-
-@app.post("/api/browser/save-session")
-async def browser_save_session() -> dict[str, Any]:
-    saved = await browser.save_session()
-    logged_in = await browser.is_logged_in()
-    return {"ok": saved, "logged_in": logged_in}
+    sender = asyncio.create_task(pump_frames())
+    try:
+        while True:
+            ev = json.loads(await ws.receive_text())
+            if agent.is_running and not agent.human_in_control:
+                continue  # AI is driving; ignore stray input
+            try:
+                await browser.human_input(ev)
+            except Exception:
+                pass
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        sender.cancel()
+        browser.unsubscribe_frames(queue)
 
 
 @app.post("/api/browser/upload-session")

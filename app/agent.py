@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -60,8 +59,6 @@ class RunConfig:
     dry_run: bool = True
     auto_post_after: bool = True
     feed_mode: str = "instagram"  # "instagram" or "simulated"
-    min_dwell: int = 3
-    max_dwell: int = 8
 
 
 class DoomscrollAgent:
@@ -73,6 +70,8 @@ class DoomscrollAgent:
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._ai_control = asyncio.Event()
+        self._ai_control.set()
         self.state: dict[str, Any] = {
             "running": False,
             "session_id": None,
@@ -81,7 +80,7 @@ class DoomscrollAgent:
             "likes": 0,
             "comments": 0,
             "status_text": "Idle — waiting for orders",
-            "last_screenshot_b64": None,
+            "control": "ai",
             "dry_run": True,
             "persona": "cynical_meme_critic",
         }
@@ -109,6 +108,66 @@ class DoomscrollAgent:
         for q in dead:
             self._subscribers.discard(q)
 
+    # --- Control handoff between the AI and the human in the live view ---
+    @property
+    def human_in_control(self) -> bool:
+        return not self._ai_control.is_set()
+
+    async def set_control(self, who: str) -> None:
+        if who == "human":
+            self._ai_control.clear()
+        else:
+            self._ai_control.set()
+        self.state["control"] = "human" if self.human_in_control else "ai"
+        await self._emit("control", {"control": self.state["control"]})
+
+    async def _wait_if_paused(self) -> None:
+        while self.human_in_control and not self._stop_event.is_set():
+            await asyncio.sleep(0.3)
+
+    async def _sleep(self, seconds: float) -> None:
+        end = asyncio.get_running_loop().time() + seconds
+        while not self._stop_event.is_set():
+            left = end - asyncio.get_running_loop().time()
+            if left <= 0:
+                return
+            await asyncio.sleep(min(0.3, left))
+
+    async def _set_status(self, text: str) -> None:
+        self.state["status_text"] = text
+        await self._emit("status", {"text": text})
+
+    async def _ensure_logged_in(self) -> bool:
+        await self._set_status("Opening Instagram...")
+        await self.browser.goto("https://www.instagram.com/")
+        if await self.browser.is_logged_in():
+            return True
+        ig_user, ig_pass = get_instagram_credentials()
+        if ig_user and ig_pass:
+            await self._set_status(f"Trying auto-login as @{ig_user}...")
+            ok, msg = await self.browser.auto_login(ig_user, ig_pass)
+            await self._emit("status", {"text": msg})
+            if ok:
+                return True
+        # Hand the browser to the human and wait for them to log in via the live view
+        await self.set_control("human")
+        await self._emit(
+            "needs_login",
+            {"text": "Log into Instagram in the live view. The agent resumes automatically."},
+        )
+        await self._set_status("Waiting for you to log in (live view)...")
+        deadline = asyncio.get_running_loop().time() + 600
+        while not self._stop_event.is_set() and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(3)
+            if await self.browser.is_logged_in():
+                await self.set_control("ai")
+                await self._set_status("Logged in — taking over.")
+                return True
+        await self.set_control("ai")
+        if not self._stop_event.is_set():
+            await self._emit("error", {"text": "Timed out waiting for Instagram login."})
+        return False
+
     @property
     def is_running(self) -> bool:
         return self._task is not None and not self._task.done()
@@ -128,6 +187,7 @@ class DoomscrollAgent:
             dry_run=cfg.dry_run,
         )
         self._stop_event.clear()
+        self._ai_control.set()
         self.state.update(
             {
                 "running": True,
@@ -139,6 +199,7 @@ class DoomscrollAgent:
                 "status_text": f"Booting {persona.name} ({llm.provider})...",
                 "dry_run": cfg.dry_run,
                 "persona": persona.id,
+                "control": "ai",
             }
         )
         self._task = asyncio.create_task(self._run_loop(session_id, cfg, llm, persona))
@@ -174,115 +235,73 @@ class DoomscrollAgent:
             )
 
             if cfg.feed_mode == "instagram":
-                self.state["status_text"] = "Opening Instagram feed..."
-                await self._emit("status", {"text": self.state["status_text"]})
-                await self.browser.goto("https://www.instagram.com/")
-                logged_in = await self.browser.is_logged_in()
-
-                if not logged_in:
-                    ig_user, ig_pass = get_instagram_credentials()
-                    if ig_user and ig_pass:
-                        self.state["status_text"] = f"Auto-logging into Instagram as @{ig_user}..."
-                        await self._emit("status", {"text": self.state["status_text"]})
-                        ok, login_msg = await self.browser.auto_login(ig_user, ig_pass)
-                        if ok:
-                            await self._emit("status", {"text": login_msg})
-                            await self.browser.goto("https://www.instagram.com/")
-                            logged_in = True
-                        else:
-                            shot = await self.browser.screenshot_bytes()
-                            self.state["last_screenshot_b64"] = base64.b64encode(shot).decode("ascii")
-                            await self._emit(
-                                "error",
-                                {
-                                    "text": login_msg,
-                                    "screenshot_b64": self.state["last_screenshot_b64"],
-                                },
-                            )
-                            status = "needs_login"
-                            return
-
-                if not logged_in:
-                    shot = await self.browser.screenshot_bytes()
-                    self.state["last_screenshot_b64"] = base64.b64encode(shot).decode("ascii")
-                    await self._emit(
-                        "error",
-                        {
-                            "text": (
-                                "Instagram is not logged in yet! Add INSTAGRAM_USERNAME / INSTAGRAM_PASSWORD "
-                                "to .env or open the 'Remote Login' panel in the dashboard."
-                            ),
-                            "screenshot_b64": self.state["last_screenshot_b64"],
-                        },
-                    )
-                    status = "needs_login"
+                if not await self._ensure_logged_in():
+                    status = "needs_login" if not self._stop_event.is_set() else "stopped"
                     return
+                await self._set_status("Heading to Reels...")
+                await self.browser.open_reels()
 
             sim_pool = list(SIMULATED_FEED)
             random.shuffle(sim_pool)
+            prev_id = ""
 
             for step in range(1, cfg.max_posts + 1):
+                await self._wait_if_paused()
                 if self._stop_event.is_set():
                     status = "stopped"
                     break
 
-                self.state["status_text"] = f"Scrolling post {step}/{cfg.max_posts}..."
-                await self._emit("status", {"text": self.state["status_text"]})
-
+                await self._set_status(f"Watching reel {step}/{cfg.max_posts}...")
                 screenshot_bytes: bytes | None = None
                 screenshot_file: str | None = None
-                article_index = 0
+                audio = ""
+                video_box = None
+                watch_start = asyncio.get_running_loop().time()
 
                 if cfg.feed_mode == "instagram":
-                    info = await self.browser.inspect_visible_post()
+                    await asyncio.sleep(random.uniform(1.0, 2.0))  # let it play a moment first
+                    info = await self.browser.current_reel()
                     author = info.get("author") or "instagram_user"
                     caption = info.get("caption") or ""
-                    article_index = int(info.get("index", 0))
-                    screenshot_bytes = await self.browser.screenshot_bytes(quality=68)
+                    audio = info.get("audio") or ""
+                    video_box = info.get("video")
+                    prev_id = info.get("id") or ""
+                    screenshot_bytes = await self.browser.screenshot_bytes(quality=75, clip=video_box)
                     shot_name = f"s{session_id}_p{step}.jpg"
                     (SCREENSHOTS_DIR / shot_name).write_bytes(screenshot_bytes)
                     screenshot_file = shot_name
-                    self.state["last_screenshot_b64"] = base64.b64encode(screenshot_bytes).decode(
-                        "ascii"
-                    )
                 else:
                     sample = sim_pool[(step - 1) % len(sim_pool)]
                     author = sample["author"]
                     caption = sample["caption"]
 
-                memory_brief = self.memory.build_memory_brief()
                 decision = await llm.evaluate_post(
                     persona=persona,
-                    memory_brief=memory_brief,
+                    memory_brief=self.memory.build_memory_brief(),
                     dopamine=dopamine,
                     author=author,
                     caption=caption,
                     screenshot_bytes=screenshot_bytes,
+                    audio=audio,
                 )
 
                 dopamine = max(5, min(100, dopamine + decision["dopamine_delta"]))
                 action = decision["action"]
                 comment_text = decision["comment_text"]
-                action_note = ""
+                notes: list[str] = []
+                live = not cfg.dry_run and cfg.feed_mode == "instagram"
 
                 if action in ("like", "like_and_comment"):
                     likes_count += 1
-                    if not cfg.dry_run and cfg.feed_mode == "instagram":
-                        _, action_note = await self.browser.like_visible_post(article_index)
-                    else:
-                        action_note = "[DRY RUN] Would like post"
-
+                    notes.append((await self.browser.like_current())[1] if live else "[DRY RUN] Would like")
                 if action in ("comment", "like_and_comment") and comment_text:
                     comments_count += 1
-                    if not cfg.dry_run and cfg.feed_mode == "instagram":
-                        _, c_note = await self.browser.comment_on_visible_post(
-                            article_index, comment_text
-                        )
-                        action_note = f"{action_note}; {c_note}".strip("; ")
-                    else:
-                        action_note = f"{action_note}; [DRY RUN] Would comment: {comment_text}".strip(
-                            "; "
-                        )
+                    notes.append(
+                        (await self.browser.comment_current(comment_text))[1]
+                        if live
+                        else f"[DRY RUN] Would comment: {comment_text}"
+                    )
+                action_note = "; ".join(notes)
 
                 posts_seen += 1
                 self.state.update(
@@ -294,7 +313,6 @@ class DoomscrollAgent:
                     }
                 )
                 self.memory.set_kv("last_dopamine", str(dopamine))
-
                 self.memory.log_scroll_event(
                     session_id=session_id,
                     author=author,
@@ -309,7 +327,6 @@ class DoomscrollAgent:
                     screenshot_file=screenshot_file,
                     dry_run=cfg.dry_run,
                 )
-
                 await self._emit(
                     "scroll_event",
                     {
@@ -322,23 +339,20 @@ class DoomscrollAgent:
                         "action_note": action_note,
                         "comment_text": comment_text,
                         "interest_score": decision["interest_score"],
+                        "watch_seconds": decision["watch_seconds"],
                         "dopamine": dopamine,
                         "topics": decision["topics"],
-                        "screenshot_b64": self.state["last_screenshot_b64"]
-                        if cfg.feed_mode == "instagram"
-                        else None,
                     },
                 )
 
                 if step < cfg.max_posts and not self._stop_event.is_set():
-                    dwell = random.uniform(
-                        max(1, cfg.min_dwell), max(cfg.min_dwell + 1, cfg.max_dwell)
-                    )
-                    # Higher interest = lingers slightly longer
-                    dwell += (decision["interest_score"] - 5) * 0.35
-                    await asyncio.sleep(max(1.5, dwell))
-                    if cfg.feed_mode == "instagram":
-                        await self.browser.scroll_next()
+                    # Watch time counts from when the reel appeared (LLM thinking time included)
+                    elapsed = asyncio.get_running_loop().time() - watch_start
+                    remaining = decision["watch_seconds"] + random.uniform(-0.8, 1.2) - elapsed
+                    await self._sleep(max(0.5, remaining))
+                    await self._wait_if_paused()
+                    if cfg.feed_mode == "instagram" and not self._stop_event.is_set():
+                        await self.browser.next_reel(video_box, prev_id)
 
             # End-of-session: synthesize and generate an Instagram post talking about what it scrolled
             if cfg.auto_post_after and posts_seen > 0:
@@ -391,9 +405,6 @@ class DoomscrollAgent:
                     },
                 )
 
-            if cfg.feed_mode == "instagram":
-                await self.browser.save_session()
-
         except Exception as exc:
             status = "error"
             summary_text = str(exc)
@@ -409,6 +420,8 @@ class DoomscrollAgent:
                 summary=summary_text,
             )
             self.state["running"] = False
+            self._ai_control.set()
+            self.state["control"] = "ai"
             self.state["status_text"] = f"Finished ({status}) — ready when you are"
             await self._emit(
                 "session_end",
