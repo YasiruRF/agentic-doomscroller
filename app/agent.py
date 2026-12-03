@@ -269,8 +269,14 @@ class DoomscrollAgent:
         rules = [prefs["topics"][m] for m in matched]
         like = any(r.get("like") for r in rules)
         save = any(r.get("save") for r in rules)
-        want_comment = force_comment or (comment_ok and any(r.get("comment") for r in rules))
+        # Comments need two independent witnesses: the eyes' pick AND caption/audio keywords (not the
+        # eyes' own description). Small vision models mislabel, and a wrong comment is public.
+        heard = {n for n, _ in buzz.match_topics(prefs["topics"], caption, audio, "")}
+        agreed = [m for m in matched if m == eyes["category"] and m in heard]
+        want_comment = force_comment or (comment_ok and any(prefs["topics"][m].get("comment") for m in agreed))
         notes.append(f"saw: {eyes['category']}; topics: {', '.join(matched) or 'none'}; {j['note']}")
+        if comment_ok and not agreed and any(r.get("comment") for r in rules):
+            notes.append("no comment: eyes and caption disagree")
         if force_comment:
             notes.append("comment quota")
         eyes.update({
