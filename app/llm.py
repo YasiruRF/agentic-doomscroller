@@ -48,20 +48,30 @@ _DECISION_PROPS: dict[str, Any] = {
     "save": {"type": "boolean"},
     "topics": {"type": "array", "items": {"type": "string"}},
 }
-# Local eyes (small vision model, fast): sees the frames and makes the quick calls.
-EYES_SCHEMA = _schema({
-    "visual_summary": {"type": "string"},
-    "brainrot_score": {"type": "integer"},
-    "interest_score": {"type": "integer"},
-    "like": {"type": "boolean"},
-    "save": {"type": "boolean"},
-    "comment_worthy": {"type": "boolean"},
-    "watch_seconds": {"type": "integer"},
-    "dopamine_delta": {"type": "integer"},
-    "topics": {"type": "array", "items": {"type": "string"}},
-})
+# Local eyes (small vision model, fast): ONE call that describes the frame and sorts it into a topic.
+# (Small vision models describe well but have no taste: asked "would you like this?" they say yes to
+# everything. So they classify, and the user's preferences decide.) Ollama orders JSON keys
+# alphabetically, so the prefixes force the description first.
+def _eyes_schema(categories: list[str]) -> dict[str, Any]:
+    return _schema({
+        "a_scene": {"type": "string", "maxLength": 160},
+        "b_category": {"type": "string", "enum": categories + ["none"]},
+        "c_topics": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+    })
+
+
 # Local brain (bigger text model, slow): only the personality - runs while the reel plays.
-REACT_SCHEMA = _schema({"thought": {"type": "string"}, "comment_text": {"type": "string"}})
+COMMENT_SCHEMA = _schema({"comment_text": {"type": "string", "minLength": 8}})
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]+")
+
+
+def _strip_emoji(text: str) -> str:
+    return re.sub(r"\s{2,}", " ", _EMOJI.sub("", text)).strip()
+
+
+def _quotes(examples: tuple[str, ...]) -> list[str]:
+    """The quoted lines inside persona examples, normalised for copy detection."""
+    return [q.lower().strip(" .!") for e in examples for q in re.findall(r'"([^"]+)"', e)]
 
 # Single-stage (one vision model sees the frames and decides): it also describes what it saw.
 REEL_SCHEMA = _schema({"visual_summary": {"type": "string"}, "brainrot_score": {"type": "integer"}, **_DECISION_PROPS})
@@ -207,12 +217,7 @@ class LLMClient:
             "num_ctx": int(os.getenv("LOCAL_NUM_CTX", "3072")),  # small context = more GPU room for weights
         }
         # GPU placement: by default the small eyes model runs on CPU so the brain gets the whole GPU.
-        if self.brain_model and model == self.brain_model:
-            gpu_layers = os.getenv("LOCAL_BRAIN_GPU_LAYERS", "").strip()  # empty = as many as fit
-        elif self.brain_model:
-            gpu_layers = os.getenv("LOCAL_EYES_GPU_LAYERS", "0").strip()
-        else:
-            gpu_layers = ""
+        gpu_layers = self._gpu_layers(model)
         if gpu_layers:
             options["num_gpu"] = int(gpu_layers)
         payload: dict[str, Any] = {
@@ -235,6 +240,27 @@ class LLMClient:
             "cached": 0,
             "load_s": round(data.get("load_duration", 0) / 1e9, 2),
         }
+
+    def _gpu_layers(self, model: str) -> str:
+        """Default placement: eyes (small, runs every reel) on GPU; brain (big, rare, background) on CPU,
+        so the two never fight over VRAM and never swap. Empty string = let Ollama decide."""
+        if self.brain_model and model == self.brain_model:
+            return os.getenv("LOCAL_BRAIN_GPU_LAYERS", "0").strip()  # brain on CPU: the GPU is for the eyes
+        return os.getenv("LOCAL_EYES_GPU_LAYERS", "99").strip()  # all layers on GPU, never auto-CPU
+
+    async def warmup(self) -> None:
+        """Load the local models before the first reel (with the same options, so no reload later)."""
+        if self.api != "ollama":
+            return
+        for model in filter(None, (self.model, self.brain_model)):
+            options: dict[str, Any] = {"num_ctx": int(os.getenv("LOCAL_NUM_CTX", "3072"))}
+            if self._gpu_layers(model):
+                options["num_gpu"] = int(self._gpu_layers(model))
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                await client.post(
+                    f"{self.base_url}/api/generate",
+                    json={"model": model, "keep_alive": os.getenv("OLLAMA_KEEP_ALIVE", "30m"), "options": options},
+                )
 
     async def _chat_anthropic(self, messages, max_tokens, schema, model):
         try:
@@ -313,81 +339,96 @@ class LLMClient:
             }
         ] + [_image_part(f) for f in frames]
         raw = await self._chat(
-            [{"role": "user", "content": content}], max_tokens=140, temperature=0.2, plain=True
+            [{"role": "user", "content": content}], max_tokens=90, temperature=0.2, plain=True
         )
         return raw[:600]
 
-    async def eyes_decide(
-        self, persona: Persona, frames: list[bytes], author: str, caption: str, audio: str, dopamine: int
+    async def eyes_classify(
+        self, frames: list[bytes], caption: str, audio: str, categories: dict[str, str]
     ) -> dict[str, Any]:
-        """Fast path (local eyes model): describe the clip AND make the quick calls in one go."""
-        content: list[dict[str, Any]] = [
-            {
-                "type": "text",
-                "text": (
-                    f"You are {persona.name}: {persona.tagline} Your dopamine is {dopamine}/100.\n"
-                    f"These are {len(frames)} frames, in order, from a reel by @{author or 'unknown'}.\n"
-                    f"Caption: {caption[:300] or '(none)'}\nAudio: {audio or '(unknown)'}\n"
-                    "Reply with JSON: visual_summary (2 plain sentences: what happens, on-screen text "
-                    "word for word), brainrot_score 0-10 (10 = absurd chaotic internet nonsense: weird "
-                    "edits, ai-made creatures, meme slang, split-screen gameplay; 0 = normal content like "
-                    "vlogs, ads, tutorials, food, travel, couples), interest_score 1-10, like (true for about 1 in 3, only if decent), "
-                    "save (true only for a rare great one), comment_worthy (true if there is something "
-                    "funny to say, about 1 in 4), watch_seconds 2-20 (boring 2-4, great 12-20), "
-                    "dopamine_delta -15 to 20, topics (1-3 lowercase tags)."
-                ),
-            }
-        ] + [_image_part(f) for f in frames]
-        raw = await self._chat([{"role": "user", "content": content}], max_tokens=220, temperature=0.4,
-                               schema=EYES_SCHEMA)
+        """Fast path (local eyes model): one call, one frame -> short description + which of the user's
+        topics it shows ("none" if no match). Deterministic."""
+        options = "\n".join(f"- {name}: {label}" for name, label in categories.items())
+        prompt = (
+            f"This frame is from an Instagram reel. Caption: {caption[:250] or '(none)'}. "
+            f"Audio: {audio or '(unknown)'}.\n"
+            "Reply with JSON: a_scene (one short sentence: what is shown + any on-screen text), "
+            f"b_category (which of these the reel clearly is, or \"none\" if it is none of them):\n{options}\n"
+            "c_topics (1-3 lowercase tags)."
+        )
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}] + [_image_part(f) for f in frames[:1]]
+        raw = await self._chat([{"role": "user", "content": content}], max_tokens=90, temperature=0.0,
+                               schema=_eyes_schema(list(categories)))
         try:
             p = _extract_json(raw)
         except Exception:
             p = {}
-        truthy = lambda v: str(v).strip().lower() in ("true", "1", "yes")  # noqa: E731
+        category = str(p.get("b_category") or "none").strip().lower()
+        scene = str(p.get("a_scene") or "").strip()
         return {
-            "visual_summary": str(p.get("visual_summary") or caption[:160] or "Reel")[:400],
-            "brainrot_score": max(0, min(10, _num(p.get("brainrot_score"), 0))),
-            "interest_score": max(1, min(10, _num(p.get("interest_score"), 5))),
-            "like": truthy(p.get("like")),
-            "save": truthy(p.get("save")),
-            "comment_worthy": truthy(p.get("comment_worthy")),
-            "watch_seconds": max(2, min(20, _num(p.get("watch_seconds"), 5))),
-            "dopamine_delta": max(-15, min(20, _num(p.get("dopamine_delta"), 0))),
-            "topics": [str(t).strip().lower()[:30] for t in (p.get("topics") or ["reels"])[:3] if str(t).strip()],
+            "visual_summary": scene[:300] or caption[:160] or "Reel",
+            "category": category if category in categories else "none",
+            "topics": [str(t).strip().lower()[:30] for t in (p.get("c_topics") or ["reels"])[:3] if str(t).strip()],
         }
 
-    async def brain_react(
-        self, persona: Persona, memory_brief: str, recent: list[str], author: str, caption: str,
-        scene: str, liked: bool, want_comment: bool,
-    ) -> dict[str, str]:
-        """Slow path (local brain model): just the personality - inner thought and maybe a comment."""
+    async def quick_comment(self, persona: Persona, scene: str, caption: str) -> str:
+        """Fallback comment from the fast eyes model when the brain misses the deadline."""
+        raw = await self._chat(
+            [{"role": "user", "content": (
+                f"Reel: {scene[:300]} Caption: {caption[:150]}\n"
+                f"Write one short friendly, witty comment (4-10 words, lowercase, no hashtags) "
+                f"in this style: {persona.comment_style} Reply with only the comment."
+            )}],
+            max_tokens=30, temperature=0.8, plain=True,
+        )
+        return _strip_emoji(re.sub(r'^["\'\s]+|["\'\s]+$', "", (raw.splitlines() or [""])[0]))[:120]
+
+    async def write_comment(
+        self, persona: Persona, author: str, caption: str, scene: str, topic: str = ""
+    ) -> str:
+        """Brain (local text model): write just the comment. Everything else is decided by the eyes."""
+        user = (
+            f"Reel by @{author or 'unknown'}. Caption: {caption[:300] or '(none)'}\n"
+            f"What happens: {scene}\n" + (f"Topic you love: {topic}.\n" if topic else "")
+            + "Write the comment."
+        )
+        copied = _quotes(persona.examples)
+        text = ""
+        for attempt in range(2):  # retry once if it parrots an example line
+            raw = await self._chat(
+                [{"role": "system", "content": self._brain_system(persona)}, {"role": "user", "content": user}],
+                max_tokens=50, temperature=0.9 + 0.3 * attempt, schema=COMMENT_SCHEMA, model=self.brain_model,
+            )
+            try:
+                text = str(_extract_json(raw).get("comment_text") or "").strip()
+            except Exception:
+                text = raw.strip()[:120]
+            if text and not any(q and q in text.lower() for q in copied):
+                break
+            user += "\nDo NOT reuse any example line. Say something new about THIS reel."
+        return _strip_emoji(text)[:220]
+
+    @staticmethod
+    def _brain_system(persona: Persona) -> str:
+        """Identical for the whole session, so Ollama keeps it in the KV cache (see prime_brain)."""
         examples = "\n".join(f"- {e}" for e in persona.examples)
-        system = (  # stable for the whole session -> Ollama reuses its cached prefix
+        return (
             f"{persona.system_prompt}\n\nComment style: {persona.comment_style}\n"
             + (f"Examples of your voice (match the style, never reuse these lines):\n{examples}\n" if examples else "")
-            + '\nReply ONLY with JSON: {"thought": "max 25 words, in character", '
-            '"comment_text": "max 12 words to post publicly, friendly to the creator, or empty"}'
+            + '\nReply ONLY with JSON: {"comment_text": "4-12 words to post publicly on this reel, '
+            'in your voice but friendly to the creator, about the content not the person"}'
         )
-        recap = "\n".join(f"- {r}" for r in recent[-4:]) or "(first reel)"
-        user = (
-            f"Long-term memory:\n{memory_brief}\n\nThis session so far:\n{recap}\n\n"
-            f"Now: reel by @{author or 'unknown'}. Caption: {caption[:300] or '(none)'}\n"
-            f"What happens: {scene}\nYou {'liked' if liked else 'did not like'} it. "
-            + ("Write a comment too." if want_comment else "No comment needed (empty comment_text).")
+
+    async def prime_brain(self, persona: Persona) -> None:
+        """Have the brain read the long persona prompt once (1 output token) so later calls reuse the
+        cached prefix and only process the short per-reel part - the big win for a CPU brain."""
+        if self.api != "ollama" or not self.brain_model:
+            return
+        await self._chat(
+            [{"role": "system", "content": self._brain_system(persona)}, {"role": "user", "content": "ready?"}],
+            max_tokens=1, temperature=0.9, model=self.brain_model, plain=True,
         )
-        raw = await self._chat(
-            [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            max_tokens=120, temperature=0.9, schema=REACT_SCHEMA, model=self.brain_model,
-        )
-        try:
-            p = _extract_json(raw)
-        except Exception:
-            p = {"thought": raw[:200]}
-        return {
-            "thought": str(p.get("thought") or "...")[:320],
-            "comment_text": str(p.get("comment_text") or "").strip()[:220] if want_comment else "",
-        }
+        self.usage.clear()
 
     def _system_prompt(self, persona: Persona, two_stage: bool) -> str:
         """Stable across a whole session (no memory, no dopamine): this prefix is what gets cached."""

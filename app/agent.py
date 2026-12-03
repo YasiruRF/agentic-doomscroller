@@ -12,8 +12,8 @@ from typing import Any
 from PIL import Image
 
 from app.browser import InstagramBrowser
+from app import buzz, preferences, tuning
 from app.config import (
-    BRAINROT_KEYWORDS,
     PERSONAS,
     SCREENSHOTS_DIR,
     get_api_key,
@@ -24,40 +24,53 @@ from app.llm import LLMClient
 from app.memory import MemoryStore
 from app.post_maker import render_dispatch_card
 
-FRAME_COUNT = 4
-FRAME_GAP = 1.0  # seconds between captured frames
-# Short words need whole-word matches ("rizz", "npc"); long ones also match inside hashtags (#italianbrainrot)
-_BRAINROT_RE = re.compile(
-    "|".join(rf"\b{re.escape(k)}\b" if len(k) <= 5 else re.escape(k) for k in BRAINROT_KEYWORDS), re.I
-)
-NOT_BRAINROT_THOUGHTS = (
-    "zero brainrot detected. next.",
+FRAME_COUNT = int(os.getenv("FRAME_COUNT", "1"))  # local eyes decide from one frame (fast)
+FRAME_GAP = 0.7  # seconds between captured frames
+NOT_FUN_THOUGHTS = (
+    "zero fun detected. next.",
     "this is just content. disgusting. swiping.",
-    "no brainrot, no business. next.",
+    "no laughs, no business. next.",
     "normal reel. my neurons remain intact. next.",
     "insufficiently unhinged. swiping.",
 )
 
 
-def is_brainrot(caption: str, audio: str, score: int, scene: str = "") -> bool:
-    """Keyword hit in caption/hashtags/audio/on-screen text (from the eyes' description), or a high
-    visual brainrot score. Keywords do most of the work: small vision models barely detect it visually."""
-    return bool(_BRAINROT_RE.search(f"{caption} {audio} {scene}")) or score >= get_brainrot_min()
+LIKE_THOUGHTS = ("fine. that one gets a like.", "okay, respect.", "approved. reluctantly.", "this is acceptable content.")
+MEH_THOUGHTS = ("almost. not quite.", "watched it. no notes. no like.", "close, but no.")
 
 
-def skip_decision(base: dict[str, Any]) -> dict[str, Any]:
+def judge(prefs: dict[str, Any], caption: str, audio: str, scene: str, eyes_score: int) -> dict[str, Any]:
+    """Keyword/emoji buzz score + the user's topics (app/preferences.py). The vision model's own
+    brainrot score only counts if BRAINROT_MIN_SCORE is lowered (it is noisy on small models)."""
+    points, terms = buzz.score(caption, audio, scene, prefs.get("term_weights"))
+    hits = buzz.match_topics(prefs["topics"], caption, audio, scene)
+    points = round(points + sum(p for _, p in hits), 1)
+    topics = [prefs["topics"][n] for n, _ in hits]
+    names = [n for n, _ in hits]
+    note = f"buzz {points:g}" + (f": {', '.join((names + terms)[:4])}" if names or terms else "")
+    return {
+        "points": points, "terms": terms[:6], "topics": names, "note": note,
+        "engage": points >= prefs["engage_min"] or bool(names) or eyes_score >= get_brainrot_min(),
+        "like": points >= prefs["like_min"] or any(t.get("like") for t in topics),
+        "comment": any(t.get("comment") for t in topics),
+        "save": any(t.get("save") for t in topics),
+    }
+
+
+def skip_decision(base: dict[str, Any], prefs: dict[str, Any]) -> dict[str, Any]:
+    lo, hi = prefs["watch_skip"]
     return {
         **base,
-        "thought": random.choice(NOT_BRAINROT_THOUGHTS),
-        "action": "skip", "comment_text": "", "save": False,
-        "watch_seconds": random.randint(2, 3), "dopamine_delta": -1,
+        "thought": random.choice(NOT_FUN_THOUGHTS),
+        "action": "skip", "comment_text": "", "like": False, "save": False,
+        "watch_seconds": random.randint(lo, hi), "dopamine_delta": -1,
     }
 
 
 REEL_TIMEOUT = float(os.getenv("REEL_TIMEOUT", "30"))  # max seconds on one reel before swiping
 
 
-def _shrink(jpeg: bytes, max_h: int = 640) -> bytes:
+def _shrink(jpeg: bytes, max_h: int = int(os.getenv("FRAME_HEIGHT", "512"))) -> bytes:
     """Downscale frames so the vision model stays fast (fewer image tiles/tokens)."""
     im = Image.open(io.BytesIO(jpeg))
     if im.height > max_h:
@@ -234,54 +247,83 @@ class DoomscrollAgent:
 
     async def _reel_two_stage(
         self, llm: LLMClient, persona: Any, frames: list[bytes], author: str, caption: str, audio: str,
-        dopamine: int, recent: list[str], live: bool, notes: list[str], watch_start: float, deadline: float,
+        dopamine: int, live: bool, notes: list[str], watch_start: float, deadline: float,
+        comment_ok: bool = True, force_comment: bool = False,
     ) -> dict[str, Any]:
-        """Local mode: small eyes model decides like/save/watch fast; the brain writes the thought and
-        comment in the background while the reel keeps playing. Raises TimeoutError past the deadline."""
+        """Local mode. Eyes (SmolVLM2) + preferences decide like / save / comment. If it comments, the
+        reel is held: the comment box opens while the brain (qwen) writes only the comment text, then it
+        posts and swipes. Raises TimeoutError past the deadline."""
         loop = asyncio.get_running_loop()
-        await self._set_status("Eyes: deciding...")
+        prefs = preferences.load()
+        await self._set_status("Eyes: looking...")
         eyes = await asyncio.wait_for(
-            llm.eyes_decide(persona, frames, author, caption, audio, dopamine),
+            llm.eyes_classify(frames, caption, audio, {n: t.get("label", n) for n, t in prefs["topics"].items()}),
             timeout=max(1.0, deadline - loop.time()),
         )
-        if getattr(persona, "brainrot_only", False) and not is_brainrot(
-            caption, audio, eyes["brainrot_score"], eyes["visual_summary"]
-        ):
-            decision = skip_decision({**eyes, "like": False})  # no brain call: fast and cheap
+        # Topics: the model's pick + keywords in caption/audio/its own description (+ "funny" from buzz)
+        j = judge(prefs, caption, audio, eyes["visual_summary"], 0)
+        matched = list(dict.fromkeys(([eyes["category"]] if eyes["category"] != "none" else []) + j["topics"]))
+        if "funny" in prefs["topics"] and "funny" not in matched and j["points"] >= prefs["engage_min"]:
+            matched.append("funny")
+        j["topics"] = matched
+        rules = [prefs["topics"][m] for m in matched]
+        like = any(r.get("like") for r in rules)
+        save = any(r.get("save") for r in rules)
+        want_comment = force_comment or (comment_ok and any(r.get("comment") for r in rules))
+        notes.append(f"saw: {eyes['category']}; topics: {', '.join(matched) or 'none'}; {j['note']}")
+        if force_comment:
+            notes.append("comment quota")
+        eyes.update({
+            "interest_score": 8 if matched else 3, "brainrot_score": 0, "like": like, "save": save,
+            "comment_worthy": want_comment, "dopamine_delta": 6 if matched else -1,
+            "watch_seconds": prefs["watch_engaged_max"] if matched else prefs["watch_skip"][1],
+        })
+        if not (like or save or want_comment):
+            decision = skip_decision(eyes, prefs)
             await self._sleep(max(0.0, min(deadline, watch_start + decision["watch_seconds"]) - loop.time()))
-            return decision
-        quick = {"action": "like" if eyes["like"] else "skip", "comment_text": "", "save": eyes["save"]}
-        await self._act(quick, live, notes)
+            return {**decision, "buzz": j}
+        await self._act({"action": "like" if like else "skip", "comment_text": "", "save": save}, live, notes)
 
-        await self._set_status("Brain: thinking while watching...")
-        brain = asyncio.create_task(
-            llm.brain_react(
-                persona, self.memory.build_memory_brief(), recent, author, caption,
-                eyes["visual_summary"], eyes["like"], eyes["comment_worthy"],
+        comment = ""
+        if want_comment:
+            await self._set_status("Holding reel: writing a comment...")
+            writer = asyncio.create_task(
+                llm.write_comment(persona, author, caption, eyes["visual_summary"], ", ".join(j["topics"]))
             )
-        )
-        watch_end = min(deadline, watch_start + eyes["watch_seconds"] + random.uniform(-0.8, 1.2))
-        # A comment is worth waiting for (up to the deadline); otherwise swipe when bored
-        wait_until = deadline if eyes["comment_worthy"] else watch_end
-        try:
-            await asyncio.wait_for(asyncio.shield(brain), timeout=max(0.1, wait_until - loop.time()))
-        except asyncio.TimeoutError:
-            pass
-        except Exception as exc:
-            notes.append(f"Brain error: {exc}")
-        react = None
-        if brain.done() and not brain.cancelled() and brain.exception() is None:
-            react = brain.result()
-        else:
-            brain.cancel()
-        thought = react["thought"] if react else "(still thinking when I swiped)"
-        comment = react["comment_text"] if react else ""
-        if comment:
-            await self._act({"action": "comment", "comment_text": comment}, live, notes)
-        await self._sleep(max(0.0, watch_end - loop.time()))
+            panel_open = False
+            if live:  # open the comment box while the text is being written
+                panel_open, note = await self.browser.open_comments()
+                if not panel_open:
+                    notes.append(note)
+            try:  # leave ~6s for a fallback and for typing
+                comment = await asyncio.wait_for(asyncio.shield(writer), timeout=max(0.1, deadline - 6 - loop.time()))
+            except Exception:
+                writer.cancel()
+            if not comment:
+                try:
+                    comment = await asyncio.wait_for(llm.quick_comment(persona, eyes["visual_summary"], caption), 5)
+                    notes.append("quick comment (brain too slow)")
+                except Exception:
+                    comment = ""
+            if comment and live:
+                ok, note = await (self.browser.post_comment(comment) if panel_open else self.browser.comment_current(comment))
+                notes.append(note)
+                comment = comment if ok else ""
+            elif comment:
+                notes.append(f"[DRY RUN] Would comment: {comment}")
+            elif panel_open:
+                await self.browser.close_comments()
+        else:  # engaged but no comment: watch a bit (capped) and move on
+            watch = min(eyes["watch_seconds"], prefs["watch_engaged_max"]) + random.uniform(-0.5, 1.0)
+            await self._sleep(max(0.0, min(deadline, watch_start + watch) - loop.time()))
+
         action = {(True, True): "like_and_comment", (True, False): "like",
-                  (False, True): "comment", (False, False): "skip"}[(eyes["like"], bool(comment))]
-        return {**eyes, "thought": thought, "comment_text": comment, "action": action}
+                  (False, True): "comment", (False, False): "skip"}[(like, bool(comment))]
+        thought = comment or random.choice(LIKE_THOUGHTS if like else MEH_THOUGHTS)
+        if j["topics"] and not comment:
+            thought = f"{', '.join(j['topics'])}. {thought}"
+        return {**eyes, "like": like, "save": save, "action": action, "comment_text": comment,
+                "thought": thought, "buzz": j}
 
     @property
     def is_running(self) -> bool:
@@ -307,7 +349,7 @@ class DoomscrollAgent:
             {
                 "running": True,
                 "session_id": session_id,
-                "dopamine": int(self.memory.get_kv("last_dopamine", "50") or "50"),
+                "dopamine": 50,  # every session starts in a neutral mood
                 "posts_seen": 0,
                 "likes": 0,
                 "comments": 0,
@@ -349,17 +391,30 @@ class DoomscrollAgent:
                 },
             )
 
+            # Load local models in the background while the browser opens Instagram
+            async def _warm() -> None:
+                await llm.warmup()
+                await llm.prime_brain(persona)  # cache the persona prompt in the brain's KV cache
+
+            warm = asyncio.create_task(_warm())
             if cfg.feed_mode == "instagram":
                 if not await self._ensure_logged_in():
                     status = "needs_login" if not self._stop_event.is_set() else "stopped"
                     return
                 await self._set_status("Heading to Reels...")
                 await self.browser.open_reels()
+            if not warm.done():
+                await self._set_status("Loading models...")
+            try:
+                await warm
+            except Exception as exc:
+                await self._emit("status", {"text": f"Model warm-up failed: {exc}"})
 
             sim_pool = list(SIMULATED_FEED)
             random.shuffle(sim_pool)
             prev_id = ""
             recent: list[str] = []  # short-term memory for callbacks within this session
+            last_comment_step = -999
 
             for step in range(1, cfg.max_posts + 1):
                 await self._wait_if_paused()
@@ -375,7 +430,7 @@ class DoomscrollAgent:
                 watch_start = asyncio.get_running_loop().time()
 
                 if cfg.feed_mode == "instagram":
-                    await asyncio.sleep(random.uniform(0.6, 1.0))  # let it start playing
+                    await asyncio.sleep(random.uniform(0.3, 0.5))  # let it start playing
                     info = await self.browser.current_reel()
                     author = info.get("author") or "instagram_user"
                     caption = info.get("caption") or ""
@@ -402,9 +457,15 @@ class DoomscrollAgent:
                 notes: list[str] = []
                 try:
                     if llm.brain_model:
+                        prefs = preferences.load()
+                        reels_left = cfg.max_posts - step + 1
+                        needed = max(0, prefs["min_comments"] - comments_count)
                         decision = await self._reel_two_stage(
-                            llm, persona, frames, author, caption, audio, dopamine, recent,
+                            llm, persona, frames, author, caption, audio, dopamine,
                             live, notes, watch_start, deadline,
+                            comment_ok=comments_count < prefs["max_comments"]
+                            and step - last_comment_step >= prefs["comment_gap"],
+                            force_comment=needed > 0 and reels_left <= needed + 1,
                         )
                     else:
                         await self._set_status(f"Reel {step}: thinking...")
@@ -422,10 +483,15 @@ class DoomscrollAgent:
                             ),
                             timeout=max(1.0, deadline - loop.time()),
                         )
-                        if getattr(persona, "brainrot_only", False) and not is_brainrot(
-                            caption, audio, decision.get("brainrot_score", 0), decision.get("visual_summary", "")
-                        ):
-                            decision = skip_decision(decision)
+                        prefs = preferences.load()
+                        j = judge(prefs, caption, audio, decision.get("visual_summary", ""),
+                                  decision.get("brainrot_score", 0))
+                        notes.append(j["note"])
+                        decision["buzz"] = j
+                        if getattr(persona, "buzz_only", False) and not j["engage"]:
+                            decision = skip_decision(decision, prefs)
+                        elif j["like"] and decision["action"] in ("skip", "comment"):
+                            decision["action"] = "like" if decision["action"] == "skip" else "like_and_comment"
                         await self._act(decision, live, notes)
                         watch_end = min(deadline, watch_start + decision["watch_seconds"] + random.uniform(-0.8, 1.2))
                         await self._sleep(max(0.0, watch_end - loop.time()))
@@ -439,13 +505,25 @@ class DoomscrollAgent:
                     notes.append("Timed out")
                 perf = llm.take_usage()
                 recent.append(f"@{author}: {decision['visual_summary'][:140]} -> you thought: {decision['thought'][:140]}")
-                dopamine = max(5, min(100, dopamine + decision["dopamine_delta"]))
+                # Mood: this reel's effect, plus a gentle pull back towards neutral (no getting stuck at 5)
+                dopamine = max(5, min(100, round(dopamine + decision["dopamine_delta"] + (50 - dopamine) * 0.1)))
                 action = decision["action"]
                 comment_text = decision["comment_text"]
                 if action in ("like", "like_and_comment"):
                     likes_count += 1
                 if action in ("comment", "like_and_comment"):
                     comments_count += 1
+                    last_comment_step = step
+                reel_key = f"{session_id}-{step}"
+                tuning.log_reel({
+                    "key": reel_key, "session": session_id, "step": step, "author": author,
+                    "caption": caption[:200], "scene": decision.get("visual_summary", "")[:300],
+                    "buzz": (decision.get("buzz") or {}).get("points", 0),
+                    "terms": (decision.get("buzz") or {}).get("terms", []),
+                    "topics": (decision.get("buzz") or {}).get("topics", []),
+                    "action": action, "save": bool(decision.get("save")), "comment": comment_text,
+                    "mood": dopamine, "dry_run": cfg.dry_run, "seconds": perf.get("seconds", 0),
+                })
                 action_note = "; ".join(notes)
 
                 posts_seen += 1
@@ -486,6 +564,7 @@ class DoomscrollAgent:
                         "interest_score": decision["interest_score"],
                         "watch_seconds": decision["watch_seconds"],
                         "perf": perf,
+                        "reel_key": reel_key,
                         "dopamine": dopamine,
                         "topics": decision["topics"],
                     },

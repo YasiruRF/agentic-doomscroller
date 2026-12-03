@@ -428,7 +428,8 @@ class InstagramBrowser:
         except Exception as exc:
             return False, f"Save failed: {exc}"
 
-    async def comment_current(self, text: str) -> tuple[bool, str]:
+    async def open_comments(self) -> tuple[bool, str]:
+        """Open the current reel's comment panel and focus the input (can run while the text is written)."""
         assert self._page is not None
         try:
             icon = self._reel('svg[aria-label="Comment"]')
@@ -437,18 +438,38 @@ class InstagramBrowser:
             await self.click(icon)
             box = self._page.locator(COMMENT_BOX).first
             if not await _shown(box, 4000):
-                await self._page.keyboard.press("Escape")
+                await self._close_comments()
                 return False, "Comment box not found"
+            await self.click(box)
+            return True, "Comments open"
+        except Exception as exc:
+            await self._close_comments()
+            return False, f"Open comments failed: {exc}"
+
+    async def post_comment(self, text: str) -> tuple[bool, str]:
+        """Type into the already-open comment box, post, close the panel."""
+        assert self._page is not None
+        try:
+            box = self._page.locator(COMMENT_BOX).first
+            if not await _shown(box, 1500):
+                return False, "Comment box closed before posting"
             await self.click(box)
             await self._page.keyboard.type(text, delay=random.randint(45, 95))
             await asyncio.sleep(random.uniform(0.5, 1.0))
             await self._page.keyboard.press("Enter")
             await asyncio.sleep(1.5)
-            await self._close_comments()
             return True, f"Commented: {text}"
         except Exception as exc:
-            await self._close_comments()
             return False, f"Comment failed: {exc}"
+        finally:
+            await self._close_comments()
+
+    async def close_comments(self) -> None:
+        await self._close_comments()
+
+    async def comment_current(self, text: str) -> tuple[bool, str]:
+        ok, note = await self.open_comments()
+        return await self.post_comment(text) if ok else (False, note)
 
     async def _close_comments(self) -> None:
         assert self._page is not None

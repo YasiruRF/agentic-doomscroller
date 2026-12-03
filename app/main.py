@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app import preferences, tuning
 from app.agent import DoomscrollAgent, RunConfig
 from app.browser import InstagramBrowser
 from app.config import PERSONAS, POSTS_DIR, PROVIDERS, SCREENSHOTS_DIR, get_instagram_credentials
@@ -196,6 +197,45 @@ class ControlRequest(BaseModel):
 async def set_control(req: ControlRequest) -> dict[str, Any]:
     await agent.set_control(req.who)
     return {"ok": True, "control": agent.state["control"]}
+
+
+# --- Preferences, feedback & tuning ---
+@app.get("/api/preferences")
+async def get_preferences() -> dict[str, Any]:
+    return preferences.load()
+
+
+@app.put("/api/preferences")
+async def put_preferences(body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "preferences": preferences.save(body)}
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/preferences")
+async def reset_preferences() -> dict[str, Any]:
+    preferences.PREFS_PATH.unlink(missing_ok=True)
+    return {"ok": True, "preferences": preferences.load()}
+
+
+class FeedbackRequest(BaseModel):
+    reel_key: str
+    vote: int = Field(ge=-1, le=1)
+
+
+@app.post("/api/feedback")
+async def post_feedback(req: FeedbackRequest) -> dict[str, Any]:
+    try:
+        tuning.log_feedback(req.reel_key, req.vote)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True}
+
+
+@app.post("/api/tune")
+async def run_tune(apply: bool = False) -> dict[str, Any]:
+    return tuning.tune(apply=apply)
 
 
 @app.websocket("/ws/viewport")

@@ -301,6 +301,7 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
     <div class="feed" id="feed"><div class="empty">The agent’s inner monologue will appear here.</div></div>
     <div class="foot">
       <button class="btn" onclick="openSheet('memory')">Memory</button>
+      <button class="btn" onclick="openPrefs()">Preferences</button>
       <button class="btn" onclick="openDispatch()">Dispatches <span id="dispCount" style="color:var(--t3)"></span></button>
     </div>
   </aside>
@@ -316,6 +317,23 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
       <div class="field"><label>API key <span id="keyHint"></span></label><input class="in" id="keyIn" type="password" placeholder="Optional if set in .env" oninput="S.apiKey=this.value.trim()" /></div>
       <div class="chips" id="modelChips"></div>
       <button class="btn blue" style="align-self:flex-end" onclick="closeSheet()">Done</button>
+    </div>
+  </section>
+
+  <section class="sheet" id="sh-prefs" style="width:520px">
+    <div class="sh"><div><h2>Preferences</h2><p>What the AI likes, comments on and saves. Applies from the next reel.</p></div><button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div>
+    <div class="sb" style="max-height:70vh;overflow:auto">
+      <div class="label" style="padding:0">Topics</div>
+      <div id="pfTopics" style="display:flex;flex-direction:column;gap:8px"></div>
+      <button class="btn" style="align-self:flex-start" onclick="addTopic()">+ Topic</button>
+      <div class="label" style="padding:0">Knobs</div>
+      <div id="pfKnobs" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"></div>
+      <details><summary style="color:var(--t2);cursor:pointer">Advanced (JSON)</summary><textarea class="in" id="pfJson" spellcheck="false" style="width:100%;height:200px;font:11px ui-monospace,monospace"></textarea></details>
+      <pre id="pfTune" style="display:none;white-space:pre-wrap;font-size:11px;color:var(--t2);margin:0"></pre>
+      <div class="hstack" style="justify-content:space-between">
+        <div class="hstack"><button class="btn" onclick="tunePrefs(false)">Preview auto-tune</button><button class="btn" onclick="tunePrefs(true)">Apply auto-tune</button></div>
+        <div class="hstack"><button class="btn" onclick="resetPrefs()">Reset</button><button class="btn blue" onclick="savePrefs()">Save</button></div>
+      </div>
     </div>
   </section>
 
@@ -558,10 +576,66 @@ function renderThought(d){
     ${t.visual ? `<p style="color:var(--t2)">${esc(t.visual)}</p>` : ''}
     ${t.perf ? `<p style="color:var(--t3);font-size:11px">${t.perf.seconds}s · ${t.perf.calls} calls · ${t.perf.tokens_in}→${t.perf.tokens_out} tokens${t.perf.cached_in ? ` · ${t.perf.cached_in} cached` : ''}</p>` : ''}
     <p style="font-size:15px;line-height:1.45">${t.quote ? '“'+esc(t.body)+'”' : esc(t.body)}</p>
+    ${t.reelKey ? `<div class="hstack" style="gap:6px"><span style="color:var(--t2);font-size:12px">Good call?</span>
+      <button class="btn" style="${t.vote===1?'background:rgba(48,209,88,.25)':''}" onclick="vote(${S.tIdx},1)">👍</button>
+      <button class="btn" style="${t.vote===-1?'background:rgba(255,69,58,.25)':''}" onclick="vote(${S.tIdx},-1)">👎</button></div>` : ''}
     ${t.comment ? `<div style="padding:10px 12px;border-radius:12px;background:rgba(10,132,255,.14);color:#9fcfff">Commented: “${esc(t.comment)}”</div>` : ''}
     ${t.topics?.length ? `<div class="chips">${t.topics.map(x => `<span class="chip s">#${esc(x)}</span>`).join('')}</div>` : ''}`;
   b.style.setProperty('--dx', (d > 0 ? -12 : d < 0 ? 12 : 0) + 'px');
   b.classList.remove('fade'); void b.offsetWidth; b.classList.add('fade');
+}
+async function vote(i, v){
+  const t = S.thoughts[i]; if (!t?.reelKey) return;
+  const r = await fetch('/api/feedback', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({reel_key:t.reelKey, vote:v})});
+  if (r.ok) { t.vote = v; renderThought(0); toast(v > 0 ? 'Noted: more like this' : 'Noted: less like this'); }
+}
+/* ---------- preferences ---------- */
+const KNOBS = [['engage_min','Engage at buzz ≥'],['like_min','Auto-like at buzz ≥'],['min_comments','Min comments / session'],
+  ['max_comments','Max comments / session'],['comment_gap','Reels between comments'],['watch_engaged_max','Max watch (engaged, s)']];
+function topicRow(name, t){
+  return `<div class="pf-t" style="display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:12px;background:rgba(255,255,255,.05)">
+    <div class="hstack" style="gap:8px"><input class="in pf-name" value="${esc(name)}" placeholder="topic" style="flex:1" />
+      <input class="in pf-w" type="number" step="0.5" value="${t.weight ?? 3}" title="weight" style="width:64px" />
+      <button class="x" onclick="this.closest('.pf-t').remove()" aria-label="Remove"><svg width="10" height="10"><use href="#xm"/></svg></button></div>
+    <input class="in pf-kw" value="${esc((t.keywords||[]).join(', '))}" placeholder="keywords, comma separated" />
+    <div class="hstack" style="gap:14px;font-size:12px">${['like','comment','save'].map(f => `<label><input type="checkbox" class="pf-${f}" ${t[f]?'checked':''}/> ${f}</label>`).join('')}</div></div>`;
+}
+function fillPrefs(p){
+  S.prefs = p;
+  $('pfTopics').innerHTML = Object.entries(p.topics).map(([n,t]) => topicRow(n,t)).join('');
+  $('pfKnobs').innerHTML = KNOBS.map(([k,l]) => `<label style="font-size:12px;color:var(--t2)">${l}<input class="in pf-k" data-k="${k}" type="number" step="0.5" value="${p[k]}" /></label>`).join('');
+  $('pfJson').value = JSON.stringify(p, null, 2);
+}
+async function openPrefs(){ fillPrefs(await (await fetch('/api/preferences')).json()); $('pfTune').style.display='none'; openSheet('prefs'); }
+function addTopic(){ $('pfTopics').insertAdjacentHTML('beforeend', topicRow('', {keywords:[], weight:3, like:true})); }
+function collectPrefs(){
+  let p; try { p = JSON.parse($('pfJson').value); } catch { throw new Error('Advanced JSON is not valid'); }
+  if (JSON.stringify(p) !== JSON.stringify(S.prefs)) return p;  // JSON was edited: it wins
+  p.topics = {};
+  document.querySelectorAll('.pf-t').forEach(el => {
+    const name = el.querySelector('.pf-name').value.trim().toLowerCase(); if (!name) return;
+    p.topics[name] = {keywords: el.querySelector('.pf-kw').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
+      weight: +el.querySelector('.pf-w').value || 3,
+      like: el.querySelector('.pf-like').checked, comment: el.querySelector('.pf-comment').checked, save: el.querySelector('.pf-save').checked};
+  });
+  document.querySelectorAll('.pf-k').forEach(el => p[el.dataset.k] = +el.value);
+  return p;
+}
+async function savePrefs(){
+  let body; try { body = collectPrefs(); } catch (e) { toast(e.message); return; }
+  const r = await fetch('/api/preferences', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) { toast(j.detail || 'Could not save'); return; }
+  fillPrefs(j.preferences); toast('Preferences saved');
+}
+async function resetPrefs(){ const j = await (await fetch('/api/preferences', {method:'DELETE'})).json(); fillPrefs(j.preferences); toast('Reset to defaults'); }
+async function tunePrefs(apply){
+  const j = await (await fetch('/api/tune?apply=' + apply, {method:'POST'})).json();
+  const ch = Object.entries(j.changes || {}).map(([k,v]) => `${k}: ${JSON.stringify(v.from)} → ${JSON.stringify(v.to)}`);
+  $('pfTune').textContent = `${j.reels} reels logged, ${j.votes} votes.\n` + (j.message || (ch.length ? ch.join('\n') : 'Nothing to change.'))
+    + (j.observed ? `\nObserved: like ${Math.round(j.observed.like_rate*100)}%, comment ${Math.round(j.observed.comment_rate*100)}%` : '');
+  $('pfTune').style.display = 'block';
+  if (j.applied) { fillPrefs(await (await fetch('/api/preferences')).json()); toast('Tuned and saved'); }
 }
 function showCaption(msg){
   const c = $('caption');
@@ -588,7 +662,7 @@ function connect(){
         setDopamine(m.dopamine); setNum('stPosts', m.step);
         showCaption(m);
         addThought({action:m.action, title:'@'+m.author, tag:`${m.action} · ${m.interest_score}/10`, body:m.thought, quote:true,
-          visual:m.visual_summary, comment:m.comment_text, topics:m.topics || [], perf:m.perf});
+          visual:m.visual_summary, comment:m.comment_text, topics:m.topics || [], perf:m.perf, reelKey:m.reel_key});
         refreshMemory();
         break;
       case 'post_generated':
