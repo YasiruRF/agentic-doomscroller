@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic Doomscroller // Mission Control</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #090b10; color: #e2e8f0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .glass { background: rgba(17, 21, 32, 0.85); border: 1px solid rgba(51, 65, 85, 0.55); backdrop-filter: blur(10px); }
+    .scroll-thin::-webkit-scrollbar { width: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+  </style>
+</head>
+<body class="min-h-screen p-4 md:p-6">
+  <div class="max-w-7xl mx-auto space-y-5">
+
+    <!-- Header -->
+    <header class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-3">
+          <span id="statusDot" class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
+          <h1 class="text-xl md:text-2xl font-bold tracking-tight text-white">AGENTIC DOOMSCROLLER</h1>
+          <span class="text-xs px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 font-medium">AI BRAINROT SANDBOX</span>
+        </div>
+        <p id="statusText" class="text-sm text-slate-400 mt-1">Idle — waiting for orders</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="sessionBadge" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
+          IG Session: checking...
+        </span>
+        <button onclick="openLoginModal()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm font-medium transition">
+          Remote IG Login
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- Left Column: Controls + Dopamine -->
+      <section class="lg:col-span-4 space-y-5">
+        <div class="glass rounded-2xl p-5 space-y-4">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Launch Controls</h2>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Provider</label>
+              <select id="providerSelect" onchange="onProviderChange()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+                <option value="openrouter">OpenRouter</option>
+                <option value="nvidia">NVIDIA NIM</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Feed Mode</label>
+              <select id="feedModeSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+                <option value="instagram">Live Instagram</option>
+                <option value="simulated">Simulated (Test Key)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Vision / LLM Model</label>
+            <input id="modelInput" list="modelSuggestions" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" placeholder="model id" />
+            <datalist id="modelSuggestions"></datalist>
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">
+              API Key <span id="envKeyHint" class="text-emerald-400"></span>
+            </label>
+            <input id="apiKeyInput" type="password" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" placeholder="Leave blank to use server .env key" />
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">AI Persona</label>
+            <select id="personaSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"></select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Posts to Scroll</label>
+              <input id="maxPostsInput" type="number" min="1" max="30" value="6" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+            </div>
+            <div class="flex flex-col justify-end gap-2 pb-1">
+              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input id="dryRunCheck" type="checkbox" checked class="accent-rose-500 w-4 h-4" />
+                <span>Dry-Run (safe mode)</span>
+              </label>
+              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input id="autoPostCheck" type="checkbox" checked class="accent-violet-500 w-4 h-4" />
+                <span>Make dispatch post</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="flex gap-3 pt-1">
+            <button id="startBtn" onclick="startDoomscroll()" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-violet-600 hover:opacity-90 font-semibold text-sm text-white shadow-lg shadow-rose-500/20 transition">
+              Start Doomscroll
+            </button>
+            <button id="stopBtn" onclick="stopDoomscroll()" disabled class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 text-sm font-medium">
+              Stop
+            </button>
+          </div>
+        </div>
+
+        <!-- Dopamine & Stats -->
+        <div class="glass rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Dopamine Meter</h2>
+            <span id="dopamineVal" class="text-lg font-bold text-rose-400">50%</span>
+          </div>
+          <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden">
+            <div id="dopamineBar" class="h-full bg-gradient-to-r from-violet-500 via-rose-500 to-amber-400 transition-all duration-500" style="width: 50%"></div>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center pt-1">
+            <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+              <div id="statPosts" class="text-lg font-bold text-white">0</div>
+              <div class="text-[11px] text-slate-400">Scrolled</div>
+            </div>
+            <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+              <div id="statLikes" class="text-lg font-bold text-rose-400">0</div>
+              <div class="text-[11px] text-slate-400">Likes</div>
+            </div>
+            <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+              <div id="statComments" class="text-lg font-bold text-violet-400">0</div>
+              <div class="text-[11px] text-slate-400">Comments</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Persistent Obsessions -->
+        <div class="glass rounded-2xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Persistent Obsessions</h2>
+            <span id="memoryTotal" class="text-xs text-slate-500">0 memories</span>
+          </div>
+          <div id="obsessionsList" class="flex flex-wrap gap-2 text-xs">
+            <span class="text-slate-500">No obsessions formed yet.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Live Viewport + Inner Monologue + Generated Posts -->
+      <section class="lg:col-span-8 space-y-5">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- Live Eyes -->
+          <div class="glass rounded-2xl p-4 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Live Browser Eyes</h2>
+              <span class="text-xs text-slate-500">Playwright Viewport</span>
+            </div>
+            <div class="flex-1 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden flex items-center justify-center min-h-[260px]">
+              <img id="liveViewport" class="w-full h-full object-contain hidden" alt="Live viewport" />
+              <div id="viewportPlaceholder" class="text-center p-6 text-slate-500 text-sm">
+                Viewport stream appears here when scrolling Instagram.
+              </div>
+            </div>
+          </div>
+
+          <!-- Inner Monologue Stream -->
+          <div class="glass rounded-2xl p-4 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Live Inner Monologue</h2>
+              <button onclick="clearFeed()" class="text-xs text-slate-500 hover:text-slate-300">Clear</button>
+            </div>
+            <div id="thoughtFeed" class="flex-1 space-y-3 max-h-[340px] overflow-y-auto scroll-thin pr-1 text-sm">
+              <div class="text-slate-500 text-xs">Hit "Start Doomscroll" to watch the AI react in real time.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Generated Posts Gallery -->
+        <div class="glass rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">AI Dispatch Posts ("Posts It Talks About")</h2>
+              <p class="text-xs text-slate-500">Generated after each session from its scroll memories. Publish directly to IG anytime.</p>
+            </div>
+            <button onclick="refreshMemory()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700">Refresh</button>
+          </div>
+          <div id="postsGallery" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="text-xs text-slate-500">No dispatch posts generated yet.</div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Remote Login Modal -->
+  <div id="loginModal" class="fixed inset-0 bg-black/80 hidden items-center justify-center p-4 z-50">
+    <div class="glass rounded-2xl max-w-4xl w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-white">Remote Instagram Login Sandbox</h3>
+          <p class="text-xs text-slate-400">Click directly on the browser preview below to focus fields, type credentials, then Save Session to persistent disk.</p>
+        </div>
+        <button onclick="closeLoginModal()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">Close</button>
+      </div>
+
+      <div class="flex flex-wrap gap-2 items-center">
+        <button onclick="openRemoteBrowser()" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white">1. Open IG Login Page</button>
+        <input id="remoteTypeInput" type="text" placeholder="Text to type into focused field..." class="flex-1 min-w-[200px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+        <button onclick="sendRemoteType(false)" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs">Type</button>
+        <button onclick="sendRemoteType(true)" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs">Type + Enter</button>
+        <button onclick="saveRemoteSession()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">2. Save Session</button>
+      </div>
+
+      <div id="remoteStatus" class="text-xs text-slate-400">Click "1. Open IG Login Page" to launch Chromium in the cloud sandbox.</div>
+
+      <div class="bg-slate-950 rounded-xl border border-slate-700 overflow-hidden">
+        <img id="remoteImg" onclick="handleRemoteClick(event)" class="w-full cursor-crosshair hidden" alt="Remote browser" />
+      </div>
+
+      <details class="bg-slate-900/70 rounded-xl p-3 border border-slate-800">
+        <summary class="text-xs font-medium text-slate-300 cursor-pointer">Or paste Playwright storage_state.json (exported locally)</summary>
+        <div class="mt-3 space-y-2">
+          <textarea id="storageStatePaste" rows="4" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs font-mono" placeholder='{"cookies": [...], "origins": [...]}'></textarea>
+          <button onclick="uploadStorageState()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">Import Session JSON</button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+<script>
+let appConfig = null;
+
+async function init() {
+  const res = await fetch('/api/config');
+  appConfig = await res.json();
+
+  const pSel = document.getElementById('personaSelect');
+  pSel.innerHTML = appConfig.personas.map(p => `<option value="${p.id}">${p.name} — ${p.tagline}</option>`).join('');
+
+  onProviderChange();
+  updateSessionBadge(appConfig.has_saved_session);
+  applyState(appConfig.state);
+  await refreshMemory();
+  connectSSE();
+}
+
+function onProviderChange() {
+  if (!appConfig) return;
+  const prov = document.getElementById('providerSelect').value;
+  const info = appConfig.providers[prov];
+  document.getElementById('modelInput').value = info.default_model;
+  document.getElementById('modelSuggestions').innerHTML = info.suggested_models.map(m => `<option value="${m}">`).join('');
+  document.getElementById('envKeyHint').textContent = info.has_env_key ? '(env key detected)' : '(enter key or set .env)';
+}
+
+function updateSessionBadge(hasSession) {
+  const el = document.getElementById('sessionBadge');
+  el.textContent = hasSession ? 'IG Session: Saved' : 'IG Session: Not Logged In';
+  el.className = hasSession
+    ? 'text-xs px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
+    : 'text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300';
+}
+
+function applyState(st) {
+  if (!st) return;
+  document.getElementById('statusText').textContent = st.status_text || 'Idle';
+  document.getElementById('startBtn').disabled = !!st.running;
+  document.getElementById('stopBtn').disabled = !st.running;
+  document.getElementById('statusDot').className = st.running
+    ? 'w-3 h-3 rounded-full bg-rose-500 animate-ping'
+    : 'w-3 h-3 rounded-full bg-emerald-400';
+  setDopamine(st.dopamine ?? 50);
+  document.getElementById('statPosts').textContent = st.posts_seen ?? 0;
+  document.getElementById('statLikes').textContent = st.likes ?? 0;
+  document.getElementById('statComments').textContent = st.comments ?? 0;
+  if (st.last_screenshot_b64) showViewport(st.last_screenshot_b64);
+}
+
+function setDopamine(val) {
+  document.getElementById('dopamineVal').textContent = `${val}%`;
+  document.getElementById('dopamineBar').style.width = `${Math.max(4, Math.min(100, val))}%`;
+}
+
+function showViewport(b64) {
+  const img = document.getElementById('liveViewport');
+  img.src = `data:image/jpeg;base64,${b64}`;
+  img.classList.remove('hidden');
+  document.getElementById('viewportPlaceholder').classList.add('hidden');
+}
+
+function appendThought(html) {
+  const feed = document.getElementById('thoughtFeed');
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  feed.prepend(div);
+}
+
+function clearFeed() {
+  document.getElementById('thoughtFeed').innerHTML = '';
+}
+
+function connectSSE() {
+  const es = new EventSource('/api/stream');
+  es.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'state') {
+      applyState(msg.state);
+    } else if (msg.type === 'status') {
+      document.getElementById('statusText').textContent = msg.text;
+    } else if (msg.type === 'session_start') {
+      document.getElementById('startBtn').disabled = true;
+      document.getElementById('stopBtn').disabled = false;
+      appendThought(`<div class="p-3 rounded-xl bg-violet-500/10 border border-violet-500/30 text-xs text-violet-200">
+        Started session #${msg.session_id} as <b>${msg.persona}</b> via <b>${msg.provider}</b> (${msg.dry_run ? 'DRY RUN' : 'LIVE'}).
+      </div>`);
+    } else if (msg.type === 'scroll_event') {
+      setDopamine(msg.dopamine);
+      document.getElementById('statPosts').textContent = msg.step;
+      if (msg.screenshot_b64) showViewport(msg.screenshot_b64);
+      const badgeColor = msg.action === 'skip' ? 'bg-slate-700 text-slate-300' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30';
+      appendThought(`<div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-semibold text-white">@${msg.author}</span>
+          <span class="px-2 py-0.5 rounded-full ${badgeColor} uppercase text-[10px] font-bold">${msg.action} • ${msg.interest_score}/10</span>
+        </div>
+        <div class="text-xs text-slate-400">${msg.visual_summary}</div>
+        <div class="text-sm text-slate-100 italic">"${msg.thought}"</div>
+        ${msg.comment_text ? `<div class="text-xs text-violet-300">💬 Comment: "${msg.comment_text}"</div>` : ''}
+        <div class="flex flex-wrap gap-1 pt-1">${(msg.topics||[]).map(t => `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">#${t}</span>`).join('')}</div>
+      </div>`);
+      refreshMemory();
+    } else if (msg.type === 'post_generated') {
+      appendThought(`<div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
+        🎨 Generated Dispatch Post: <b>${msg.headline}</b> — ${msg.publish_note}
+      </div>`);
+      refreshMemory();
+    } else if (msg.type === 'error') {
+      if (msg.screenshot_b64) showViewport(msg.screenshot_b64);
+      appendThought(`<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200">⚠️ ${msg.text}</div>`);
+    } else if (msg.type === 'session_end') {
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('stopBtn').disabled = true;
+      document.getElementById('statusDot').className = 'w-3 h-3 rounded-full bg-emerald-400';
+      document.getElementById('statusText').textContent = `Session #${msg.session_id} finished (${msg.status})`;
+      document.getElementById('statLikes').textContent = msg.likes;
+      document.getElementById('statComments').textContent = msg.comments;
+      refreshMemory();
+    }
+  };
+}
+
+async function startDoomscroll() {
+  const payload = {
+    provider: document.getElementById('providerSelect').value,
+    model: document.getElementById('modelInput').value.trim() || null,
+    api_key: document.getElementById('apiKeyInput').value.trim() || null,
+    persona_id: document.getElementById('personaSelect').value,
+    max_posts: parseInt(document.getElementById('maxPostsInput').value, 10) || 6,
+    dry_run: document.getElementById('dryRunCheck').checked,
+    auto_post_after: document.getElementById('autoPostCheck').checked,
+    feed_mode: document.getElementById('feedModeSelect').value,
+  };
+  const res = await fetch('/api/session/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    alert(err.detail || 'Failed to start session');
+  }
+}
+
+async function stopDoomscroll() {
+  await fetch('/api/session/stop', { method: 'POST' });
+}
+
+async function refreshMemory() {
+  const res = await fetch('/api/memory');
+  const data = await res.json();
+  document.getElementById('memoryTotal').textContent = `${data.stats.total_events} memories • ${data.stats.sessions} runs`;
+
+  const obsEl = document.getElementById('obsessionsList');
+  obsEl.innerHTML = data.obsessions.length
+    ? data.obsessions.map(o => `<span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200">#${o.topic} <span class="text-rose-400">${o.mentions}x</span></span>`).join('')
+    : '<span class="text-slate-500">No obsessions formed yet.</span>';
+
+  const gal = document.getElementById('postsGallery');
+  gal.innerHTML = data.generated_posts.length
+    ? data.generated_posts.map(p => `
+      <div class="bg-slate-900/80 rounded-xl border border-slate-800 overflow-hidden flex flex-col">
+        <img src="${p.image_url}" class="w-full aspect-square object-cover" alt="${p.headline}" />
+        <div class="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
+          <div>
+            <div class="text-sm font-bold text-white">${p.headline}</div>
+            <p class="text-xs text-slate-400 mt-1">${p.caption}</p>
+          </div>
+          <div class="flex items-center justify-between pt-2">
+            <span class="text-[11px] ${p.published ? 'text-emerald-400' : 'text-amber-400'}">${p.published ? 'Published to IG' : 'Draft in Sandbox'}</span>
+            ${p.published ? '' : `<button onclick="publishPost(${p.id})" class="text-xs px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200">Publish to IG</button>`}
+          </div>
+        </div>
+      </div>`).join('')
+    : '<div class="text-xs text-slate-500">No dispatch posts generated yet.</div>';
+}
+
+async function publishPost(postId) {
+  if (!confirm('Publish this generated post to your logged-in Instagram account?')) return;
+  const res = await fetch(`/api/posts/${postId}/publish`, { method: 'POST' });
+  const data = await res.json();
+  alert(data.message || (data.ok ? 'Published!' : 'Failed'));
+  refreshMemory();
+}
+
+// --- Remote Login Modal ---
+function openLoginModal() {
+  document.getElementById('loginModal').classList.remove('hidden');
+  document.getElementById('loginModal').classList.add('flex');
+}
+function closeLoginModal() {
+  document.getElementById('loginModal').classList.add('hidden');
+  document.getElementById('loginModal').classList.remove('flex');
+}
+function showRemoteShot(b64, loggedIn) {
+  const img = document.getElementById('remoteImg');
+  img.src = `data:image/jpeg;base64,${b64}`;
+  img.classList.remove('hidden');
+  document.getElementById('remoteStatus').textContent = loggedIn
+    ? 'Looks logged in! Click "2. Save Session" to persist cookies.'
+    : 'Click on the username/password fields in the image, then use the Type box above.';
+}
+async function openRemoteBrowser() {
+  document.getElementById('remoteStatus').textContent = 'Launching Chromium in sandbox...';
+  const res = await fetch('/api/browser/open', { method: 'POST' });
+  const data = await res.json();
+  if (data.screenshot_b64) showRemoteShot(data.screenshot_b64, data.logged_in);
+}
+async function handleRemoteClick(ev) {
+  const img = ev.target;
+  const rect = img.getBoundingClientRect();
+  // Map rendered image coordinates to 1280x800 Playwright viewport
+  const x = ((ev.clientX - rect.left) / rect.width) * 1280;
+  const y = ((ev.clientY - rect.top) / rect.height) * 800;
+  const res = await fetch('/api/browser/click', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ x, y }),
+  });
+  const data = await res.json();
+  if (data.screenshot_b64) showRemoteShot(data.screenshot_b64, data.logged_in);
+}
+async function sendRemoteType(pressEnter) {
+  const inp = document.getElementById('remoteTypeInput');
+  const res = await fetch('/api/browser/type', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: inp.value, press_enter: pressEnter }),
+  });
+  inp.value = '';
+  const data = await res.json();
+  if (data.screenshot_b64) showRemoteShot(data.screenshot_b64, data.logged_in);
+}
+async function saveRemoteSession() {
+  const res = await fetch('/api/browser/save-session', { method: 'POST' });
+  const data = await res.json();
+  updateSessionBadge(data.ok);
+  document.getElementById('remoteStatus').textContent = data.ok
+    ? `Session saved to persistent disk! (logged_in=${data.logged_in})`
+    : 'Could not save session.';
+}
+async function uploadStorageState() {
+  const raw = document.getElementById('storageStatePaste').value.trim();
+  const res = await fetch('/api/browser/upload-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ storage_state_json: raw }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    updateSessionBadge(true);
+    alert(data.message);
+  } else {
+    alert(data.detail || 'Import failed');
+  }
+}
+
+init();
+</script>
+</body>
+</html>

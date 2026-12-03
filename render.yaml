@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: agentic-doomscroller
+    runtime: docker
+    plan: starter # Starter supports Persistent Disk (/data). For Free tier, remove the 'disk' block below.
+    healthCheckPath: /health
+    disk:
+      name: doomscroller-memory
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: HEADLESS
+        value: "true"
+      - key: LLM_PROVIDER
+        value: openrouter
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: google/gemma-3-27b-it:free
+      - key: NVIDIA_MODEL
+        value: meta/llama-3.2-11b-vision-instruct

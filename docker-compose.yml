@@ -1,0 +1,15 @@
+services:
+  doomscroller:
+    build: .
+    ports:
+      - "8000:10000"
+    env_file:
+      - .env
+    environment:
+      - PORT=10000
+      - DATA_DIR=/data
+      - HEADLESS=true
+    volumes:
+      - ./data:/data
+    shm_size: "1gb"
+    restart: unless-stopped

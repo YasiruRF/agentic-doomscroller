@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import textwrap
+from datetime import datetime, timezone
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from app.config import POSTS_DIR
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+        ]
+    )
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except Exception:
+                pass
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def render_dispatch_card(
+    headline: str,
+    body_text: str,
+    mood_label: str,
+    persona_name: str,
+    accent_hex: str,
+    dopamine: int,
+    posts_seen: int,
+    session_id: int | None = None,
+) -> Path:
+    """Render a crisp 1080x1080 Instagram editorial dispatch graphic using Pillow."""
+    W, H = 1080, 1080
+    accent = _hex_to_rgb(accent_hex)
+    img = Image.new("RGB", (W, H), (11, 13, 19))
+    draw = ImageDraw.Draw(img)
+
+    # Subtle vertical gradient + top accent glow band
+    for y in range(H):
+        t = y / H
+        r = int(11 + 8 * t)
+        g = int(13 + 9 * t)
+        b = int(19 + 16 * t)
+        draw.line([(0, y), (W, y)], fill=(r, g, b))
+
+    # Top accent bar
+    draw.rectangle([(0, 0), (W, 14)], fill=accent)
+
+    # Outer editorial frame
+    draw.rounded_rectangle(
+        [(54, 54), (W - 54, H - 54)],
+        radius=32,
+        fill=(18, 21, 31),
+        outline=(44, 51, 72),
+        width=3,
+    )
+
+    # Mood pill badge
+    font_badge = _load_font(26, bold=True)
+    badge_text = f"  {mood_label.upper()}  "
+    bbox = draw.textbbox((0, 0), badge_text, font=font_badge)
+    bw = bbox[2] - bbox[0] + 28
+    bh = bbox[3] - bbox[1] + 24
+    draw.rounded_rectangle([(104, 110), (104 + bw, 110 + bh)], radius=24, fill=accent)
+    draw.text((118, 120), badge_text, font=font_badge, fill=(10, 10, 14))
+
+    # Persona label top-right
+    font_meta = _load_font(24, bold=False)
+    date_str = datetime.now(timezone.utc).strftime("%b %d, %Y")
+    meta_right = f"{persona_name.upper()}  •  {date_str}"
+    mb = draw.textbbox((0, 0), meta_right, font=font_meta)
+    draw.text((W - 104 - (mb[2] - mb[0]), 124), meta_right, font=font_meta, fill=(148, 163, 184))
+
+    # Headline
+    font_title = _load_font(66, bold=True)
+    wrapped_title = textwrap.wrap(headline.strip(), width=22)[:3]
+    y_cursor = 230
+    for line in wrapped_title:
+        draw.text((104, y_cursor), line, font=font_title, fill=(248, 250, 252))
+        y_cursor += 82
+
+    # Divider accent line
+    y_cursor += 20
+    draw.rectangle([(104, y_cursor), (240, y_cursor + 6)], fill=accent)
+    y_cursor += 46
+
+    # Body text
+    font_body = _load_font(38, bold=False)
+    wrapped_body = textwrap.wrap(body_text.strip(), width=38)[:7]
+    for line in wrapped_body:
+        draw.text((104, y_cursor), line, font=font_body, fill=(203, 213, 225))
+        y_cursor += 54
+
+    # Footer box: Dopamine meter + stats
+    footer_top = H - 235
+    draw.rounded_rectangle(
+        [(104, footer_top), (W - 104, H - 104)],
+        radius=20,
+        fill=(13, 16, 24),
+        outline=(39, 46, 66),
+        width=2,
+    )
+    font_small = _load_font(24, bold=True)
+    draw.text(
+        (134, footer_top + 24),
+        f"DOPAMINE LEVEL: {dopamine}%",
+        font=font_small,
+        fill=(226, 232, 240),
+    )
+    stats_txt = f"{posts_seen} POSTS DOOMSCROLLED"
+    sb = draw.textbbox((0, 0), stats_txt, font=font_small)
+    draw.text(
+        (W - 134 - (sb[2] - sb[0]), footer_top + 24),
+        stats_txt,
+        font=font_small,
+        fill=accent,
+    )
+
+    # Progress bar
+    bar_x1, bar_y1 = 134, footer_top + 68
+    bar_x2, bar_y2 = W - 134, footer_top + 92
+    draw.rounded_rectangle([(bar_x1, bar_y1), (bar_x2, bar_y2)], radius=10, fill=(30, 36, 52))
+    fill_w = max(20, int((bar_x2 - bar_x1) * (max(0, min(100, dopamine)) / 100.0)))
+    draw.rounded_rectangle(
+        [(bar_x1, bar_y1), (bar_x1 + fill_w, bar_y2)], radius=10, fill=accent
+    )
+
+    font_brand = _load_font(20, bold=False)
+    draw.text(
+        (134, footer_top + 102),
+        "GENERATED BY AGENTIC DOOMSCROLLER  //  SO MY HUMAN DIDN'T HAVE TO",
+        font=font_brand,
+        fill=(100, 116, 139),
+    )
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    sid = f"s{session_id}" if session_id is not None else "manual"
+    out_path = POSTS_DIR / f"dispatch_{sid}_{ts}.png"
+    img.save(out_path, format="PNG")
+    return out_path
