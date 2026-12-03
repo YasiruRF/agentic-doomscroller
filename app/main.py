@@ -73,9 +73,7 @@ async def get_config() -> dict[str, Any]:
                 "name": v.name,
                 "default_model": v.default_model,
                 "suggested_models": list(v.suggested_models),
-                "has_env_key": True if k == "local" else bool(
-                    os.getenv("NVIDIA_API_KEY" if k == "nvidia" else "OPENROUTER_API_KEY", "").strip()
-                ),
+                "has_env_key": (not v.key_env) or bool(os.getenv(v.key_env, "").strip()),
             }
             for k, v in PROVIDERS.items()
         },

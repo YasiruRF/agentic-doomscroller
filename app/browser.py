@@ -407,6 +407,18 @@ class InstagramBrowser:
         except Exception as exc:
             return False, f"Like failed: {exc}"
 
+    async def save_current(self) -> tuple[bool, str]:
+        try:
+            if await self._reel('svg[aria-label="Remove"]').is_visible(timeout=400):
+                return False, "Already saved"
+            save = self._reel('svg[aria-label="Save"]')
+            if not await save.is_visible(timeout=1500):
+                return False, "Save button not found"
+            await self.click(save)
+            return True, "Saved reel"
+        except Exception as exc:
+            return False, f"Save failed: {exc}"
+
     async def comment_current(self, text: str) -> tuple[bool, str]:
         assert self._page is not None
         try:

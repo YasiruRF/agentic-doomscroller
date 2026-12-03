@@ -6,3 +6,4 @@ pillow>=11.0.0
 pydantic>=2.10.0
 python-dotenv>=1.0.1
 python-multipart>=0.0.18
+anthropic>=2.0.0

@@ -371,7 +371,8 @@ const S = {cfg:null, provider:'local', feed:'instagram', persona:null, model:'',
   dryRun:true, autoPost:true, running:false, thoughts:[], posts:[], pIdx:0, tIdx:0, sheet:null};
 
 /* ---------- primitives ---------- */
-function segment(el, items, value, onPick){
+function segment(el, items, value, onPick, cols){
+  if (cols) { el.style.gridAutoFlow = 'row'; el.style.gridTemplateColumns = `repeat(${cols}, 1fr)`; }
   el.innerHTML = items.map(([v,l]) => `<button data-v="${v}">${l}</button>`).join('') + '<i></i>';
   const pill = el.querySelector('i');
   const set = (v, anim=true) => {
@@ -379,8 +380,10 @@ function segment(el, items, value, onPick){
     const i = Math.max(0, btns.findIndex(b => b.dataset.v === v));
     btns.forEach((b,j) => b.classList.toggle('on', j===i));
     if (!anim) pill.style.transition = 'none';
-    pill.style.width = `calc((100% - 4px) / ${btns.length})`;
-    pill.style.transform = `translateX(${i*100}%)`;
+    const c = cols || btns.length, rows = Math.ceil(btns.length / c);
+    pill.style.width = `calc((100% - 4px) / ${c})`;
+    pill.style.height = `calc((100% - 4px) / ${rows})`; pill.style.bottom = 'auto';
+    pill.style.transform = `translate(${(i % c)*100}%, ${Math.floor(i / c)*100}%)`;
     if (!anim) requestAnimationFrame(() => pill.style.transition = '');
   };
   el.onclick = e => { const b = e.target.closest('button'); if (b){ set(b.dataset.v); onPick(b.dataset.v); } };
@@ -425,7 +428,7 @@ async function init(){
   S.cfg = await (await fetch('/api/config')).json();
   S.persona = S.cfg.personas[0]?.id;
   const provs = Object.entries(S.cfg.providers).map(([k,v]) => [k, v.name.replace(/ NIM$/,'')]);
-  segment($('provSeg'), provs, S.provider, v => { S.provider = v; onProvider(); });
+  segment($('provSeg'), provs, S.provider, v => { S.provider = v; onProvider(); }, 3);
   segment($('feedSeg'), [['instagram','Reels'],['simulated','Simulated']], S.feed, v => S.feed = v);
   segment($('loginSeg'), [['remote','Live login'],['import','Import JSON']], 'remote', v => {
     $('loginRemote').style.display = v==='remote' ? '' : 'none';
@@ -553,6 +556,7 @@ function renderThought(d){
   b.innerHTML = `<div class="hstack"><span class="ic" style="width:36px;height:36px;font-size:15px;color:${c};background:${bg}">${ic}</span>
       <div><div style="font-size:15px;font-weight:600">${esc(t.title)}</div><div style="color:var(--t2);font-size:12px">${esc(t.tag||'')} · ${esc(t.time)}</div></div></div>
     ${t.visual ? `<p style="color:var(--t2)">${esc(t.visual)}</p>` : ''}
+    ${t.perf ? `<p style="color:var(--t3);font-size:11px">${t.perf.seconds}s · ${t.perf.calls} calls · ${t.perf.tokens_in}→${t.perf.tokens_out} tokens${t.perf.cached_in ? ` · ${t.perf.cached_in} cached` : ''}</p>` : ''}
     <p style="font-size:15px;line-height:1.45">${t.quote ? '“'+esc(t.body)+'”' : esc(t.body)}</p>
     ${t.comment ? `<div style="padding:10px 12px;border-radius:12px;background:rgba(10,132,255,.14);color:#9fcfff">Commented: “${esc(t.comment)}”</div>` : ''}
     ${t.topics?.length ? `<div class="chips">${t.topics.map(x => `<span class="chip s">#${esc(x)}</span>`).join('')}</div>` : ''}`;
@@ -584,7 +588,7 @@ function connect(){
         setDopamine(m.dopamine); setNum('stPosts', m.step);
         showCaption(m);
         addThought({action:m.action, title:'@'+m.author, tag:`${m.action} · ${m.interest_score}/10`, body:m.thought, quote:true,
-          visual:m.visual_summary, comment:m.comment_text, topics:m.topics || []});
+          visual:m.visual_summary, comment:m.comment_text, topics:m.topics || [], perf:m.perf});
         refreshMemory();
         break;
       case 'post_generated':

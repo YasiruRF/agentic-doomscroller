@@ -1,17 +1,32 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
+
+from PIL import Image
 
 from app.browser import InstagramBrowser
 from app.config import PERSONAS, SCREENSHOTS_DIR, get_api_key, get_instagram_credentials
 from app.llm import LLMClient
 from app.memory import MemoryStore
 from app.post_maker import render_dispatch_card
+
+FRAME_COUNT = 4
+FRAME_GAP = 1.0  # seconds between captured frames
+
+
+def _shrink(jpeg: bytes, max_h: int = 640) -> bytes:
+    """Downscale frames so the vision model stays fast (fewer image tiles/tokens)."""
+    im = Image.open(io.BytesIO(jpeg))
+    if im.height > max_h:
+        im = im.resize((int(im.width * max_h / im.height), max_h))
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG", quality=75)
+    return buf.getvalue()
 
 SIMULATED_FEED = [
     {
@@ -244,6 +259,7 @@ class DoomscrollAgent:
             sim_pool = list(SIMULATED_FEED)
             random.shuffle(sim_pool)
             prev_id = ""
+            recent: list[str] = []  # short-term memory for callbacks within this session
 
             for step in range(1, cfg.max_posts + 1):
                 await self._wait_if_paused()
@@ -252,23 +268,28 @@ class DoomscrollAgent:
                     break
 
                 await self._set_status(f"Watching reel {step}/{cfg.max_posts}...")
-                screenshot_bytes: bytes | None = None
+                frames: list[bytes] = []
                 screenshot_file: str | None = None
                 audio = ""
                 video_box = None
                 watch_start = asyncio.get_running_loop().time()
 
                 if cfg.feed_mode == "instagram":
-                    await asyncio.sleep(random.uniform(1.0, 2.0))  # let it play a moment first
+                    await asyncio.sleep(random.uniform(0.6, 1.0))  # let it start playing
                     info = await self.browser.current_reel()
                     author = info.get("author") or "instagram_user"
                     caption = info.get("caption") or ""
                     audio = info.get("audio") or ""
                     video_box = info.get("video")
                     prev_id = info.get("id") or ""
-                    screenshot_bytes = await self.browser.screenshot_bytes(quality=75, clip=video_box)
+                    # "Watch" the clip: FRAME_COUNT frames ~1s apart, cropped to the video
+                    for i in range(FRAME_COUNT):
+                        if i:
+                            await asyncio.sleep(FRAME_GAP)
+                        shot = await self.browser.screenshot_bytes(quality=80, clip=video_box)
+                        frames.append(_shrink(shot))
                     shot_name = f"s{session_id}_p{step}.jpg"
-                    (SCREENSHOTS_DIR / shot_name).write_bytes(screenshot_bytes)
+                    (SCREENSHOTS_DIR / shot_name).write_bytes(frames[len(frames) // 2])
                     screenshot_file = shot_name
                 else:
                     sample = sim_pool[(step - 1) % len(sim_pool)]
@@ -281,9 +302,13 @@ class DoomscrollAgent:
                     dopamine=dopamine,
                     author=author,
                     caption=caption,
-                    screenshot_bytes=screenshot_bytes,
+                    frames=frames,
                     audio=audio,
+                    recent=recent,
+                    reel_id=prev_id if cfg.feed_mode == "instagram" else "",
                 )
+                perf = llm.take_usage()
+                recent.append(f"@{author}: {decision['visual_summary'][:140]} -> you thought: {decision['thought'][:140]}")
 
                 dopamine = max(5, min(100, dopamine + decision["dopamine_delta"]))
                 action = decision["action"]
@@ -301,6 +326,8 @@ class DoomscrollAgent:
                         if live
                         else f"[DRY RUN] Would comment: {comment_text}"
                     )
+                if decision.get("save"):
+                    notes.append((await self.browser.save_current())[1] if live else "[DRY RUN] Would save")
                 action_note = "; ".join(notes)
 
                 posts_seen += 1
@@ -340,6 +367,7 @@ class DoomscrollAgent:
                         "comment_text": comment_text,
                         "interest_score": decision["interest_score"],
                         "watch_seconds": decision["watch_seconds"],
+                        "perf": perf,
                         "dopamine": dopamine,
                         "topics": decision["topics"],
                     },

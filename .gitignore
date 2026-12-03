@@ -8,3 +8,6 @@ data/
 *.sqlite
 storage_state.json
 .DS_Store
+
+# Local model weights (see llm/README.md)
+llm/*/
