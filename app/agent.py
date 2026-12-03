@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from app.post_maker import render_dispatch_card
 
 FRAME_COUNT = 4
 FRAME_GAP = 1.0  # seconds between captured frames
+REEL_TIMEOUT = float(os.getenv("REEL_TIMEOUT", "30"))  # max seconds on one reel before swiping
 
 
 def _shrink(jpeg: bytes, max_h: int = 640) -> bytes:
@@ -183,6 +185,62 @@ class DoomscrollAgent:
             await self._emit("error", {"text": "Timed out waiting for Instagram login."})
         return False
 
+    async def _act(self, decision: dict[str, Any], live: bool, notes: list[str]) -> None:
+        """Like / comment / save via the visible cursor (or just note it in dry run)."""
+        action = decision["action"]
+        if action in ("like", "like_and_comment"):
+            notes.append((await self.browser.like_current())[1] if live else "[DRY RUN] Would like")
+        if action in ("comment", "like_and_comment") and decision["comment_text"]:
+            text = decision["comment_text"]
+            notes.append((await self.browser.comment_current(text))[1] if live else f"[DRY RUN] Would comment: {text}")
+        if decision.get("save"):
+            notes.append((await self.browser.save_current())[1] if live else "[DRY RUN] Would save")
+
+    async def _reel_two_stage(
+        self, llm: LLMClient, persona: Any, frames: list[bytes], author: str, caption: str, audio: str,
+        dopamine: int, recent: list[str], live: bool, notes: list[str], watch_start: float, deadline: float,
+    ) -> dict[str, Any]:
+        """Local mode: small eyes model decides like/save/watch fast; the brain writes the thought and
+        comment in the background while the reel keeps playing. Raises TimeoutError past the deadline."""
+        loop = asyncio.get_running_loop()
+        await self._set_status("Eyes: deciding...")
+        eyes = await asyncio.wait_for(
+            llm.eyes_decide(persona, frames, author, caption, audio, dopamine),
+            timeout=max(1.0, deadline - loop.time()),
+        )
+        quick = {"action": "like" if eyes["like"] else "skip", "comment_text": "", "save": eyes["save"]}
+        await self._act(quick, live, notes)
+
+        await self._set_status("Brain: thinking while watching...")
+        brain = asyncio.create_task(
+            llm.brain_react(
+                persona, self.memory.build_memory_brief(), recent, author, caption,
+                eyes["visual_summary"], eyes["like"], eyes["comment_worthy"],
+            )
+        )
+        watch_end = min(deadline, watch_start + eyes["watch_seconds"] + random.uniform(-0.8, 1.2))
+        # A comment is worth waiting for (up to the deadline); otherwise swipe when bored
+        wait_until = deadline if eyes["comment_worthy"] else watch_end
+        try:
+            await asyncio.wait_for(asyncio.shield(brain), timeout=max(0.1, wait_until - loop.time()))
+        except asyncio.TimeoutError:
+            pass
+        except Exception as exc:
+            notes.append(f"Brain error: {exc}")
+        react = None
+        if brain.done() and not brain.cancelled() and brain.exception() is None:
+            react = brain.result()
+        else:
+            brain.cancel()
+        thought = react["thought"] if react else "(still thinking when I swiped)"
+        comment = react["comment_text"] if react else ""
+        if comment:
+            await self._act({"action": "comment", "comment_text": comment}, live, notes)
+        await self._sleep(max(0.0, watch_end - loop.time()))
+        action = {(True, True): "like_and_comment", (True, False): "like",
+                  (False, True): "comment", (False, False): "skip"}[(eyes["like"], bool(comment))]
+        return {**eyes, "thought": thought, "comment_text": comment, "action": action}
+
     @property
     def is_running(self) -> bool:
         return self._task is not None and not self._task.done()
@@ -296,38 +354,52 @@ class DoomscrollAgent:
                     author = sample["author"]
                     caption = sample["caption"]
 
-                decision = await llm.evaluate_post(
-                    persona=persona,
-                    memory_brief=self.memory.build_memory_brief(),
-                    dopamine=dopamine,
-                    author=author,
-                    caption=caption,
-                    frames=frames,
-                    audio=audio,
-                    recent=recent,
-                    reel_id=prev_id if cfg.feed_mode == "instagram" else "",
-                )
+                loop = asyncio.get_running_loop()
+                deadline = watch_start + REEL_TIMEOUT  # hard cap: never hang on one reel
+                live = not cfg.dry_run and cfg.feed_mode == "instagram"
+                notes: list[str] = []
+                try:
+                    if llm.brain_model:
+                        decision = await self._reel_two_stage(
+                            llm, persona, frames, author, caption, audio, dopamine, recent,
+                            live, notes, watch_start, deadline,
+                        )
+                    else:
+                        await self._set_status(f"Reel {step}: thinking...")
+                        decision = await asyncio.wait_for(
+                            llm.evaluate_post(
+                                persona=persona,
+                                memory_brief=self.memory.build_memory_brief(),
+                                dopamine=dopamine,
+                                author=author,
+                                caption=caption,
+                                frames=frames,
+                                audio=audio,
+                                recent=recent,
+                                reel_id=prev_id if cfg.feed_mode == "instagram" else "",
+                            ),
+                            timeout=max(1.0, deadline - loop.time()),
+                        )
+                        await self._act(decision, live, notes)
+                        watch_end = min(deadline, watch_start + decision["watch_seconds"] + random.uniform(-0.8, 1.2))
+                        await self._sleep(max(0.0, watch_end - loop.time()))
+                except asyncio.TimeoutError:
+                    decision = {
+                        "visual_summary": caption[:160] or "Reel",
+                        "thought": f"(took longer than {REEL_TIMEOUT:.0f}s to decide, swiped)",
+                        "interest_score": 3, "dopamine_delta": -2, "action": "skip", "comment_text": "",
+                        "watch_seconds": 0, "save": False, "topics": ["reels"],
+                    }
+                    notes.append("Timed out")
                 perf = llm.take_usage()
                 recent.append(f"@{author}: {decision['visual_summary'][:140]} -> you thought: {decision['thought'][:140]}")
-
                 dopamine = max(5, min(100, dopamine + decision["dopamine_delta"]))
                 action = decision["action"]
                 comment_text = decision["comment_text"]
-                notes: list[str] = []
-                live = not cfg.dry_run and cfg.feed_mode == "instagram"
-
                 if action in ("like", "like_and_comment"):
                     likes_count += 1
-                    notes.append((await self.browser.like_current())[1] if live else "[DRY RUN] Would like")
-                if action in ("comment", "like_and_comment") and comment_text:
+                if action in ("comment", "like_and_comment"):
                     comments_count += 1
-                    notes.append(
-                        (await self.browser.comment_current(comment_text))[1]
-                        if live
-                        else f"[DRY RUN] Would comment: {comment_text}"
-                    )
-                if decision.get("save"):
-                    notes.append((await self.browser.save_current())[1] if live else "[DRY RUN] Would save")
                 action_note = "; ".join(notes)
 
                 posts_seen += 1
@@ -374,10 +446,6 @@ class DoomscrollAgent:
                 )
 
                 if step < cfg.max_posts and not self._stop_event.is_set():
-                    # Watch time counts from when the reel appeared (LLM thinking time included)
-                    elapsed = asyncio.get_running_loop().time() - watch_start
-                    remaining = decision["watch_seconds"] + random.uniform(-0.8, 1.2) - elapsed
-                    await self._sleep(max(0.5, remaining))
                     await self._wait_if_paused()
                     if cfg.feed_mode == "instagram" and not self._stop_event.is_set():
                         await self.browser.next_reel(video_box, prev_id)

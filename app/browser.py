@@ -201,7 +201,8 @@ class InstagramBrowser:
         self._cdp.on("Page.screencastFrame", self._on_frame)
         await self._cdp.send(
             "Page.startScreencast",
-            {"format": "jpeg", "quality": 60, "maxWidth": VIEWPORT["width"], "maxHeight": VIEWPORT["height"]},
+            {"format": "jpeg", "quality": 60, "maxWidth": VIEWPORT["width"], "maxHeight": VIEWPORT["height"],
+             "everyNthFrame": 2},  # half the frames: plenty for a live view, saves CPU for the models
         )
 
     def _on_frame(self, params: dict[str, Any]) -> None:
