@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app.browser import InstagramBrowser
-from app.config import PERSONAS, SCREENSHOTS_DIR, get_api_key
+from app.config import PERSONAS, SCREENSHOTS_DIR, get_api_key, get_instagram_credentials
 from app.llm import LLMClient
 from app.memory import MemoryStore
 from app.post_maker import render_dispatch_card
@@ -178,6 +178,30 @@ class DoomscrollAgent:
                 await self._emit("status", {"text": self.state["status_text"]})
                 await self.browser.goto("https://www.instagram.com/")
                 logged_in = await self.browser.is_logged_in()
+
+                if not logged_in:
+                    ig_user, ig_pass = get_instagram_credentials()
+                    if ig_user and ig_pass:
+                        self.state["status_text"] = f"Auto-logging into Instagram as @{ig_user}..."
+                        await self._emit("status", {"text": self.state["status_text"]})
+                        ok, login_msg = await self.browser.auto_login(ig_user, ig_pass)
+                        if ok:
+                            await self._emit("status", {"text": login_msg})
+                            await self.browser.goto("https://www.instagram.com/")
+                            logged_in = True
+                        else:
+                            shot = await self.browser.screenshot_bytes()
+                            self.state["last_screenshot_b64"] = base64.b64encode(shot).decode("ascii")
+                            await self._emit(
+                                "error",
+                                {
+                                    "text": login_msg,
+                                    "screenshot_b64": self.state["last_screenshot_b64"],
+                                },
+                            )
+                            status = "needs_login"
+                            return
+
                 if not logged_in:
                     shot = await self.browser.screenshot_bytes()
                     self.state["last_screenshot_b64"] = base64.b64encode(shot).decode("ascii")
@@ -185,9 +209,8 @@ class DoomscrollAgent:
                         "error",
                         {
                             "text": (
-                                "Instagram is not logged in yet! Open the 'Remote Login' panel "
-                                "in the dashboard to log in once (or upload storage_state.json), "
-                                "or switch Feed Mode to 'Simulated' to test your API key right now."
+                                "Instagram is not logged in yet! Add INSTAGRAM_USERNAME / INSTAGRAM_PASSWORD "
+                                "to .env or open the 'Remote Login' panel in the dashboard."
                             ),
                             "screenshot_b64": self.state["last_screenshot_b64"],
                         },

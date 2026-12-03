@@ -23,3 +23,7 @@ services:
         value: nvidia/nemotron-3.5-super-vl:free
       - key: NVIDIA_MODEL
         value: meta/llama-3.2-11b-vision-instruct
+      - key: INSTAGRAM_USERNAME
+        sync: false
+      - key: INSTAGRAM_PASSWORD
+        sync: false

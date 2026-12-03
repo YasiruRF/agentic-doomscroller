@@ -339,10 +339,11 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
     <div class="sb" id="loginRemote">
       <div class="remote" id="remoteBox"><span id="remotePh">Launch the sandbox browser to begin</span><img id="remoteImg" alt="Remote browser" onclick="remoteClick(event)" /></div>
       <div class="hstack">
+        <button class="btn blue" onclick="autoLoginEnv()">Auto-login (.env)</button>
         <button class="btn" onclick="openRemote()">Launch browser</button>
         <input class="in" id="typeIn" placeholder="Click a field above, then type here…" style="flex:1;height:30px;border-radius:999px" onkeydown="if(event.key==='Enter'){event.preventDefault();remoteType(true)}" />
         <button class="btn" onclick="remoteType(false)">Type</button>
-        <button class="btn blue" onclick="saveRemote()">Save session</button>
+        <button class="btn" onclick="saveRemote()">Save session</button>
       </div>
       <div class="hint" id="remoteHint"></div>
     </div>
@@ -364,7 +365,7 @@ textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospac
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const S = {cfg:null, provider:'openrouter', feed:'instagram', persona:null, model:'', apiKey:'', maxPosts:6,
+const S = {cfg:null, provider:'local', feed:'instagram', persona:null, model:'', apiKey:'', maxPosts:6,
   dryRun:true, autoPost:true, running:false, thoughts:[], posts:[], pIdx:0, tIdx:0, sheet:null};
 
 /* ---------- primitives ---------- */
@@ -430,7 +431,7 @@ async function init(){
     $('loginImport').classList.remove('fade'); void $('loginImport').offsetWidth; $(v==='remote'?'loginRemote':'loginImport').classList.add('fade');
   });
   onProvider();
-  setSession(S.cfg.has_saved_session);
+  setSession(S.cfg.has_saved_session, S.cfg.has_ig_credentials);
   applyState(S.cfg.state);
   await refreshMemory();
   connect();
@@ -467,10 +468,19 @@ function openPersonaMenu(btn){
 }
 
 /* ---------- state ---------- */
-function setSession(ok){
+function setSession(ok, hasCreds){
   const p = $('sessPill');
-  p.className = 'pill ' + (ok ? 'ok' : 'warn');
-  p.textContent = ok ? '● IG session saved' : 'IG not logged in';
+  const creds = hasCreds !== undefined ? hasCreds : S.cfg?.has_ig_credentials;
+  if (ok) {
+    p.className = 'pill ok';
+    p.textContent = '● IG session saved';
+  } else if (creds) {
+    p.className = 'pill ok';
+    p.textContent = '● IG auto-login ready';
+  } else {
+    p.className = 'pill warn';
+    p.textContent = 'IG not logged in';
+  }
 }
 function setRunning(r){
   S.running = r;
@@ -653,6 +663,15 @@ function showRemote(d){
 async function openRemote(){
   $('remoteHint').textContent = 'Launching Chromium in the sandbox…';
   showRemote(await (await fetch('/api/browser/open', {method:'POST'})).json());
+}
+async function autoLoginEnv(){
+  $('remoteHint').textContent = 'Auto-logging into Instagram using .env credentials…';
+  const res = await fetch('/api/browser/auto-login', {method:'POST'});
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { $('remoteHint').textContent = d.detail || 'Auto-login failed'; toast(d.detail || 'Auto-login failed'); return; }
+  showRemote(d);
+  $('remoteHint').textContent = d.message || (d.ok ? 'Logged in!' : 'Check viewport');
+  if (d.ok) { setSession(true); toast('Logged into Instagram!'); }
 }
 async function remoteClick(ev){
   const img = ev.currentTarget, r = img.getBoundingClientRect();

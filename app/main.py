@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import DoomscrollAgent, RunConfig
 from app.browser import InstagramBrowser
-from app.config import PERSONAS, POSTS_DIR, PROVIDERS, SCREENSHOTS_DIR
+from app.config import PERSONAS, POSTS_DIR, PROVIDERS, SCREENSHOTS_DIR, get_instagram_credentials
 from app.memory import MemoryStore
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -84,7 +84,7 @@ async def get_config() -> dict[str, Any]:
                 "name": v.name,
                 "default_model": v.default_model,
                 "suggested_models": list(v.suggested_models),
-                "has_env_key": bool(
+                "has_env_key": True if k == "local" else bool(
                     os.getenv("NVIDIA_API_KEY" if k == "nvidia" else "OPENROUTER_API_KEY", "").strip()
                 ),
             }
@@ -100,6 +100,7 @@ async def get_config() -> dict[str, Any]:
             for p in PERSONAS.values()
         ],
         "has_saved_session": browser.has_saved_session(),
+        "has_ig_credentials": all(get_instagram_credentials()),
         "state": agent.state,
     }
 
@@ -182,6 +183,26 @@ async def publish_generated_post(post_id: int) -> dict[str, Any]:
 
 
 # --- Interactive Remote Browser Login Endpoints ---
+@app.post("/api/browser/auto-login")
+async def browser_auto_login() -> dict[str, Any]:
+    if agent.is_running:
+        raise HTTPException(status_code=409, detail="Stop the active scroll session first.")
+    ig_user, ig_pass = get_instagram_credentials()
+    if not ig_user or not ig_pass:
+        raise HTTPException(
+            status_code=400,
+            detail="Set INSTAGRAM_USERNAME and INSTAGRAM_PASSWORD in .env first.",
+        )
+    ok, msg = await browser.auto_login(ig_user, ig_pass)
+    shot = await browser.screenshot_bytes(quality=70)
+    return {
+        "ok": ok,
+        "message": msg,
+        "logged_in": ok,
+        "screenshot_b64": base64.b64encode(shot).decode("ascii"),
+    }
+
+
 @app.post("/api/browser/open")
 async def browser_open() -> dict[str, Any]:
     if agent.is_running:

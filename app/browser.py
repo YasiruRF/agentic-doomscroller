@@ -132,6 +132,78 @@ class InstagramBrowser:
             pass
         return False
 
+    async def auto_login(self, username: str, password: str) -> tuple[bool, str]:
+        """Log into Instagram using credentials from .env and persist cookies to storage_state.json."""
+        await self.start()
+        assert self._page is not None
+
+        await self.goto("https://www.instagram.com/accounts/login/")
+        if await self.is_logged_in():
+            await self.save_session()
+            return True, "Already logged in"
+
+        try:
+            user_input = self._page.locator(
+                'input[name="username"], input[name="email"], input[aria-label*="username" i]'
+            ).first
+            pass_input = self._page.locator(
+                'input[name="password"], input[name="pass"], input[type="password"]'
+            ).first
+
+            await user_input.wait_for(state="visible", timeout=10000)
+            await user_input.click()
+            await user_input.fill("")
+            await self._page.keyboard.type(username, delay=random.randint(35, 75))
+            await asyncio.sleep(random.uniform(0.4, 0.9))
+
+            await pass_input.click()
+            await pass_input.fill("")
+            await self._page.keyboard.type(password, delay=random.randint(35, 75))
+            await asyncio.sleep(random.uniform(0.5, 1.0))
+
+            submit_btn = self._page.locator('button[type="submit"], div[role="button"]:has-text("Log in")').first
+            if await submit_btn.is_visible(timeout=2000):
+                await submit_btn.click()
+            else:
+                await self._page.keyboard.press("Enter")
+
+            # Wait for login navigation & dismiss post-login prompts
+            for _ in range(10):
+                await asyncio.sleep(1.2)
+                await self.dismiss_popups()
+                if await self.is_logged_in():
+                    await self.save_session()
+                    return True, "Logged into Instagram and saved session!"
+
+                url = self._page.url.lower()
+                if any(k in url for k in ("challenge", "two_factor", "checkpoint", "suspended")):
+                    return (
+                        False,
+                        f"Instagram requires manual verification ({self._page.url}). "
+                        "Complete it in the 'Remote IG Login' modal and click Save Session.",
+                    )
+
+            # Check for visible error alert text
+            err_el = self._page.locator('#slfErrorAlert, [role="alert"]').first
+            if await err_el.is_visible(timeout=800):
+                err_txt = (await err_el.inner_text()).strip()
+                if err_txt:
+                    return False, f"Instagram login message: {err_txt}"
+
+            # Final check after navigating to home
+            await self.goto("https://www.instagram.com/")
+            if await self.is_logged_in():
+                await self.save_session()
+                return True, "Logged into Instagram and saved session!"
+
+            return (
+                False,
+                "Login submitted but feed did not load yet (possible checkpoint or CAPTCHA). "
+                "Check the live viewport or use 'Remote IG Login'.",
+            )
+        except Exception as exc:
+            return False, f"Auto-login error: {exc}"
+
     async def screenshot_bytes(self, quality: int = 72) -> bytes:
         await self.start()
         assert self._page is not None

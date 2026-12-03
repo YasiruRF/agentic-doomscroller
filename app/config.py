@@ -48,6 +48,15 @@ PROVIDERS: dict[str, ProviderPreset] = {
             "nvidia/neva-22b",
         ),
     ),
+    "local": ProviderPreset(
+        name="Local",
+        base_url=os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
+        default_model=os.getenv("LOCAL_LLM_MODEL", "smolvlm2"),
+        suggested_models=(
+            "smolvlm2",
+            "qwen2.5:latest",
+        ),
+    ),
 }
 
 
@@ -114,6 +123,8 @@ PERSONAS: dict[str, Persona] = {
 
 
 def get_api_key(provider: str, override_key: str | None = None) -> str:
+    if provider == "local":
+        return "local-no-key-needed"
     if override_key and override_key.strip():
         return override_key.strip()
     if provider == "nvidia":
@@ -123,3 +134,10 @@ def get_api_key(provider: str, override_key: str | None = None) -> str:
 
 def get_headless() -> bool:
     return os.getenv("HEADLESS", "true").lower() not in ("false", "0", "no")
+
+
+def get_instagram_credentials() -> tuple[str, str]:
+    user = os.getenv("INSTAGRAM_USERNAME", "").strip()
+    pwd = os.getenv("INSTAGRAM_PASSWORD", "").strip()
+    return user, pwd
+
