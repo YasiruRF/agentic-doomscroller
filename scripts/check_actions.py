@@ -22,7 +22,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv()
 
-from app.browser import COMMENT_BOX, InstagramBrowser  # noqa: E402
+from app.browser import COMMENT_BOX, InstagramBrowser, _shown  # noqa: E402
 
 CHECKS = {
     "Like": 'svg[aria-label="Like"], svg[aria-label="Unlike"]',
@@ -33,7 +33,7 @@ CHECKS = {
 
 async def visible(b: InstagramBrowser, sel: str) -> bool:
     try:
-        return await b._reel(sel).is_visible(timeout=2000)
+        return await _shown(b._reel(sel), 2000)
     except Exception:
         return False
 
@@ -74,7 +74,7 @@ async def main() -> int:
         if args.comments:
             await b.click(b._reel(CHECKS["Comment"]))
             assert b._page is not None
-            box = await b._page.locator(COMMENT_BOX).first.is_visible(timeout=4000)
+            box = await _shown(b._page.locator(COMMENT_BOX).first, 5000)
             ok &= box
             print(f"  Comment box {'OK' if box else 'NOT FOUND'} (nothing posted)")
             await b._close_comments()

@@ -47,7 +47,7 @@ CURSOR_SCRIPT = """
 """
 
 # Marks the reel that is currently on screen with data-ds-reel="cur" and returns its details.
-CURRENT_REEL_JS = """
+CURRENT_REEL_JS = r"""
 () => {
   document.querySelectorAll('[data-ds-reel]').forEach(el => el.removeAttribute('data-ds-reel'));
   const vh = window.innerHeight, vw = window.innerWidth;
@@ -68,12 +68,11 @@ CURRENT_REEL_JS = """
   if (!box || box === document.body) box = best.parentElement;
   box.setAttribute('data-ds-reel', 'cur');
   let author = '';
+  // Profile links look like /username/ or /username/reels/ (skip /explore/, /reels/audio/, tags...)
+  const reserved = ['reels', 'reel', 'p', 'explore', 'stories', 'direct', 'accounts'];
   for (const a of box.querySelectorAll('a[href^="/"]')) {
-    const t = (a.innerText || '').trim();
-    const href = a.getAttribute('href') || '';
-    if (t && !t.includes(' ') && !href.includes('/audio/') && !href.includes('/reels/')) {
-      author = t.replace(/^@/, ''); break;
-    }
+    const m = (a.getAttribute('href') || '').match(/^\/([A-Za-z0-9._]+)\/(?:reels\/)?$/);
+    if (m && !reserved.includes(m[1])) { author = m[1]; break; }
   }
   let audio = '';
   const al = box.querySelector('a[href*="/audio/"]');
@@ -84,7 +83,7 @@ CURRENT_REEL_JS = """
     id: best.currentSrc || best.src || String(Math.round(r.top)),
     author,
     audio,
-    caption: (box.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 500),
+    caption: (box.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 500),
     liked: !!box.querySelector('svg[aria-label="Unlike"]'),
     video: { x: Math.max(0, r.left), y: Math.max(0, r.top),
              width: Math.min(vw, r.right) - Math.max(0, r.left),
@@ -94,9 +93,18 @@ CURRENT_REEL_JS = """
 """
 
 COMMENT_BOX = (
-    'textarea[aria-label*="comment" i], textarea[placeholder*="comment" i], '
+    'input[placeholder*="comment" i], textarea[aria-label*="comment" i], textarea[placeholder*="comment" i], '
     'div[contenteditable="true"][aria-label*="comment" i]'
 )
+
+
+async def _shown(locator: Locator, timeout_ms: int) -> bool:
+    """Wait up to timeout_ms for the element to be visible (Locator.is_visible() does not wait)."""
+    try:
+        await locator.wait_for(state="visible", timeout=timeout_ms)
+        return True
+    except Exception:
+        return False
 
 
 class InstagramBrowser:
@@ -262,7 +270,7 @@ class InstagramBrowser:
         for label in ("Not Now", "Not now", "Decline optional cookies", "Allow all cookies"):
             try:
                 btn = self._page.get_by_role("button", name=label).first
-                if await btn.is_visible(timeout=600):
+                if await _shown(btn, 600):
                     await self.click(btn)
             except Exception:
                 pass
@@ -282,7 +290,7 @@ class InstagramBrowser:
             'a[href="/reels/"]',
         ):
             try:
-                if await self._page.locator(sel).first.is_visible(timeout=800):
+                if await _shown(self._page.locator(sel).first, 800):
                     return True
             except Exception:
                 pass
@@ -319,7 +327,7 @@ class InstagramBrowser:
                 if any(k in url for k in ("challenge", "two_factor", "checkpoint", "suspended")):
                     return False, "Instagram wants verification — finish it in the live view."
             err = self._page.locator('#slfErrorAlert, [role="alert"]').first
-            if await err.is_visible(timeout=800):
+            if await _shown(err, 800):
                 return False, f"Instagram says: {(await err.inner_text()).strip()}"
             return False, "Login didn't complete — finish it in the live view."
         except Exception as exc:
@@ -373,7 +381,7 @@ class InstagramBrowser:
             return
         link = self._page.locator('a[href="/reels/"]').first
         try:
-            if await link.is_visible(timeout=2500):
+            if await _shown(link, 2500):
                 await self.click(link)
                 await self._page.wait_for_url("**/reels/**", timeout=10000)
         except Exception:
@@ -397,10 +405,10 @@ class InstagramBrowser:
 
     async def like_current(self) -> tuple[bool, str]:
         try:
-            if await self._reel('svg[aria-label="Unlike"]').is_visible(timeout=400):
+            if await _shown(self._reel('svg[aria-label="Unlike"]'), 400):
                 return False, "Already liked"
             like = self._reel('svg[aria-label="Like"]')
-            if not await like.is_visible(timeout=1500):
+            if not await _shown(like, 1500):
                 return False, "Like button not found"
             await self.click(like)
             return True, "Liked reel"
@@ -409,10 +417,10 @@ class InstagramBrowser:
 
     async def save_current(self) -> tuple[bool, str]:
         try:
-            if await self._reel('svg[aria-label="Remove"]').is_visible(timeout=400):
+            if await _shown(self._reel('svg[aria-label="Remove"]'), 400):
                 return False, "Already saved"
             save = self._reel('svg[aria-label="Save"]')
-            if not await save.is_visible(timeout=1500):
+            if not await _shown(save, 1500):
                 return False, "Save button not found"
             await self.click(save)
             return True, "Saved reel"
@@ -423,11 +431,11 @@ class InstagramBrowser:
         assert self._page is not None
         try:
             icon = self._reel('svg[aria-label="Comment"]')
-            if not await icon.is_visible(timeout=1500):
+            if not await _shown(icon, 1500):
                 return False, "Comment button not found"
             await self.click(icon)
             box = self._page.locator(COMMENT_BOX).first
-            if not await box.is_visible(timeout=4000):
+            if not await _shown(box, 4000):
                 await self._page.keyboard.press("Escape")
                 return False, "Comment box not found"
             await self.click(box)
@@ -445,7 +453,7 @@ class InstagramBrowser:
         assert self._page is not None
         close = self._page.locator('svg[aria-label="Close"]').first
         try:
-            if await close.is_visible(timeout=600):
+            if await _shown(close, 600):
                 await self.click(close)
                 return
         except Exception:
@@ -478,12 +486,12 @@ class InstagramBrowser:
             create_btn = self._page.locator(
                 'svg[aria-label="New post"], a:has(svg[aria-label="New post"])'
             ).first
-            if not await create_btn.is_visible(timeout=4000):
+            if not await _shown(create_btn, 4000):
                 return False, "Create ('New post') button not found — are you logged in?"
             await self.click(create_btn)
             post_menu = self._page.get_by_role("link", name="Post").first
             try:
-                if await post_menu.is_visible(timeout=1000):
+                if await _shown(post_menu, 1000):
                     await self.click(post_menu)
             except Exception:
                 pass
@@ -491,18 +499,18 @@ class InstagramBrowser:
             await asyncio.sleep(2.0)
             for _ in range(2):
                 next_btn = self._page.get_by_role("button", name="Next").first
-                if await next_btn.is_visible(timeout=4000):
+                if await _shown(next_btn, 4000):
                     await self.click(next_btn)
                     await asyncio.sleep(1.0)
             caption_box = self._page.locator(
                 'div[aria-label*="caption" i][contenteditable="true"], textarea[aria-label*="caption" i]'
             ).first
-            if await caption_box.is_visible(timeout=3000):
+            if await _shown(caption_box, 3000):
                 await self.click(caption_box)
                 await self._page.keyboard.type(caption, delay=20)
                 await asyncio.sleep(0.8)
             share_btn = self._page.get_by_role("button", name="Share").first
-            if not await share_btn.is_visible(timeout=4000):
+            if not await _shown(share_btn, 4000):
                 return False, "Share button not found"
             await self.click(share_btn)
             await asyncio.sleep(5.0)
