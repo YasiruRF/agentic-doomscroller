@@ -51,6 +51,7 @@ _DECISION_PROPS: dict[str, Any] = {
 # Local eyes (small vision model, fast): sees the frames and makes the quick calls.
 EYES_SCHEMA = _schema({
     "visual_summary": {"type": "string"},
+    "brainrot_score": {"type": "integer"},
     "interest_score": {"type": "integer"},
     "like": {"type": "boolean"},
     "save": {"type": "boolean"},
@@ -63,7 +64,7 @@ EYES_SCHEMA = _schema({
 REACT_SCHEMA = _schema({"thought": {"type": "string"}, "comment_text": {"type": "string"}})
 
 # Single-stage (one vision model sees the frames and decides): it also describes what it saw.
-REEL_SCHEMA = _schema({"visual_summary": {"type": "string"}, **_DECISION_PROPS})
+REEL_SCHEMA = _schema({"visual_summary": {"type": "string"}, "brainrot_score": {"type": "integer"}, **_DECISION_PROPS})
 # Two-stage (vision model already described the clip): the brain skips re-describing it = fewer tokens.
 BRAIN_SCHEMA = _schema(_DECISION_PROPS)
 
@@ -328,7 +329,9 @@ class LLMClient:
                     f"These are {len(frames)} frames, in order, from a reel by @{author or 'unknown'}.\n"
                     f"Caption: {caption[:300] or '(none)'}\nAudio: {audio or '(unknown)'}\n"
                     "Reply with JSON: visual_summary (2 plain sentences: what happens, on-screen text "
-                    "word for word), interest_score 1-10, like (true for about 1 in 3, only if decent), "
+                    "word for word), brainrot_score 0-10 (10 = absurd chaotic internet nonsense: weird "
+                    "edits, ai-made creatures, meme slang, split-screen gameplay; 0 = normal content like "
+                    "vlogs, ads, tutorials, food, travel, couples), interest_score 1-10, like (true for about 1 in 3, only if decent), "
                     "save (true only for a rare great one), comment_worthy (true if there is something "
                     "funny to say, about 1 in 4), watch_seconds 2-20 (boring 2-4, great 12-20), "
                     "dopamine_delta -15 to 20, topics (1-3 lowercase tags)."
@@ -344,6 +347,7 @@ class LLMClient:
         truthy = lambda v: str(v).strip().lower() in ("true", "1", "yes")  # noqa: E731
         return {
             "visual_summary": str(p.get("visual_summary") or caption[:160] or "Reel")[:400],
+            "brainrot_score": max(0, min(10, _num(p.get("brainrot_score"), 0))),
             "interest_score": max(1, min(10, _num(p.get("interest_score"), 5))),
             "like": truthy(p.get("like")),
             "save": truthy(p.get("save")),
@@ -400,6 +404,7 @@ class LLMClient:
             + "\nYou are swiping through Instagram Reels. Reply ONLY with JSON:\n"
             "{\n"
             + fields
+            + '  "brainrot_score": 0-10 (absurd chaotic meme nonsense = 10, normal content = 0),\n'
             + '  "thought": "max 25 words, your inner monologue, in character",\n'
             '  "interest_score": 1-10,\n'
             '  "dopamine_delta": -15 to 20,\n'
@@ -499,6 +504,7 @@ class LLMClient:
             "action": action,
             "comment_text": comment_text[:220],
             "watch_seconds": max(2, min(20, _num(parsed.get("watch_seconds"), 6))),
+            "brainrot_score": max(0, min(10, _num(parsed.get("brainrot_score"), 5))),
             "save": str(parsed.get("save", False)).strip().lower() in ("true", "1", "yes"),
             "topics": [
                 str(t).strip().lower()[:30]

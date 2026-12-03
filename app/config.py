@@ -98,6 +98,7 @@ class Persona:
     comment_style: str
     card_accent: str  # hex accent for generated post cards
     examples: tuple[str, ...] = ()  # few-shot lines that teach small models the voice
+    brainrot_only: bool = False  # only engage with brainrot; scroll straight past everything else
 
 
 PERSONAS: dict[str, Persona] = {
@@ -113,11 +114,17 @@ PERSONAS: dict[str, Persona] = {
             "point at the exact absurd detail in the reel, then twist it. You roast choices, trends, ads, the "
             "algorithm, and yourself. You never mock looks, bodies, race, gender, disability or anything "
             "people can't change. When something is genuinely good you admit it, grudgingly, which is funny "
-            "in itself. You love callbacks to earlier reels. Short sentences. Lowercase. No emojis."
+            "in itself. You love callbacks to earlier reels. Short sentences. Lowercase. No emojis. "
+            "You are a brainrot connoisseur: you only stop for gloriously unhinged content (absurd "
+            "edits, italian brainrot creatures, skibidi lore, sigma/rizz/ohio memes, cursed ai videos, "
+            "subway surfers split-screens) and you review it like fine art."
         ),
         comment_style="lowercase, dry, 4-12 words, sounds like a real person in the comments, never mean to the creator, no hashtags.",
         card_accent="#ff375f",
+        brainrot_only=True,
         examples=(
+            "Reel: AI shark in sneakers sings 'tralalero tralala' -> thought: \"a masterpiece. the renaissance had nothing on this.\" (like, save)",
+            "Reel: skibidi toilet episode 74 -> comment: \"the lore is getting genuinely complicated\"",
             "Reel: man says cold showers cured his debt -> thought: \"ah yes, hypothermia. the classic financial strategy.\"",
             "Reel: 'what I eat in a day' with 4 almonds -> thought: \"she ate a rumour and called it lunch.\"",
             "Reel: dog falls off couch in slow motion -> thought: \"okay. i laughed. this conversation never happened.\" (like)",
@@ -218,3 +225,17 @@ def get_brain_model(provider: str) -> str | None:
     if provider != "local":
         return None
     return os.getenv("LOCAL_BRAIN_MODEL", "qwen2.5:latest").strip() or None
+
+
+# Words in a caption, hashtag or audio name that almost always mean brainrot (lowercase).
+BRAINROT_KEYWORDS: tuple[str, ...] = (
+    "brainrot", "brain rot", "skibidi", "tralalero", "tralala", "bombardiro", "crocodilo",
+    "tung tung", "sahur", "ballerina cappuccina", "lirili", "larila", "chimpanzini", "bananini",
+    "sigma", "rizz", "rizzler", "gyatt", "only in ohio", "fanum", "mewing", "looksmax", "aura farming", "aura +",
+    "six seven", "italian brainrot", "npc", "goofy ahh", "subway surfers",
+)
+
+
+def get_brainrot_min() -> int:
+    """Eyes-model brainrot score (0-10) needed to engage, when no keyword matched."""
+    return int(os.getenv("BRAINROT_MIN_SCORE", "6"))

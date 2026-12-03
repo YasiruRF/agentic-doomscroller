@@ -4,6 +4,7 @@ import asyncio
 import io
 import os
 import random
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -11,13 +12,48 @@ from typing import Any
 from PIL import Image
 
 from app.browser import InstagramBrowser
-from app.config import PERSONAS, SCREENSHOTS_DIR, get_api_key, get_instagram_credentials
+from app.config import (
+    BRAINROT_KEYWORDS,
+    PERSONAS,
+    SCREENSHOTS_DIR,
+    get_api_key,
+    get_brainrot_min,
+    get_instagram_credentials,
+)
 from app.llm import LLMClient
 from app.memory import MemoryStore
 from app.post_maker import render_dispatch_card
 
 FRAME_COUNT = 4
 FRAME_GAP = 1.0  # seconds between captured frames
+# Short words need whole-word matches ("rizz", "npc"); long ones also match inside hashtags (#italianbrainrot)
+_BRAINROT_RE = re.compile(
+    "|".join(rf"\b{re.escape(k)}\b" if len(k) <= 5 else re.escape(k) for k in BRAINROT_KEYWORDS), re.I
+)
+NOT_BRAINROT_THOUGHTS = (
+    "zero brainrot detected. next.",
+    "this is just content. disgusting. swiping.",
+    "no brainrot, no business. next.",
+    "normal reel. my neurons remain intact. next.",
+    "insufficiently unhinged. swiping.",
+)
+
+
+def is_brainrot(caption: str, audio: str, score: int, scene: str = "") -> bool:
+    """Keyword hit in caption/hashtags/audio/on-screen text (from the eyes' description), or a high
+    visual brainrot score. Keywords do most of the work: small vision models barely detect it visually."""
+    return bool(_BRAINROT_RE.search(f"{caption} {audio} {scene}")) or score >= get_brainrot_min()
+
+
+def skip_decision(base: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **base,
+        "thought": random.choice(NOT_BRAINROT_THOUGHTS),
+        "action": "skip", "comment_text": "", "save": False,
+        "watch_seconds": random.randint(2, 3), "dopamine_delta": -1,
+    }
+
+
 REEL_TIMEOUT = float(os.getenv("REEL_TIMEOUT", "30"))  # max seconds on one reel before swiping
 
 
@@ -208,6 +244,12 @@ class DoomscrollAgent:
             llm.eyes_decide(persona, frames, author, caption, audio, dopamine),
             timeout=max(1.0, deadline - loop.time()),
         )
+        if getattr(persona, "brainrot_only", False) and not is_brainrot(
+            caption, audio, eyes["brainrot_score"], eyes["visual_summary"]
+        ):
+            decision = skip_decision({**eyes, "like": False})  # no brain call: fast and cheap
+            await self._sleep(max(0.0, min(deadline, watch_start + decision["watch_seconds"]) - loop.time()))
+            return decision
         quick = {"action": "like" if eyes["like"] else "skip", "comment_text": "", "save": eyes["save"]}
         await self._act(quick, live, notes)
 
@@ -380,6 +422,10 @@ class DoomscrollAgent:
                             ),
                             timeout=max(1.0, deadline - loop.time()),
                         )
+                        if getattr(persona, "brainrot_only", False) and not is_brainrot(
+                            caption, audio, decision.get("brainrot_score", 0), decision.get("visual_summary", "")
+                        ):
+                            decision = skip_decision(decision)
                         await self._act(decision, live, notes)
                         watch_end = min(deadline, watch_start + decision["watch_seconds"] + random.uniform(-0.8, 1.2))
                         await self._sleep(max(0.0, watch_end - loop.time()))
