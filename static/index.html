@@ -1,486 +1,688 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Agentic Doomscroller // Mission Control</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    body { background: #090b10; color: #e2e8f0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
-    .glass { background: rgba(17, 21, 32, 0.85); border: 1px solid rgba(51, 65, 85, 0.55); backdrop-filter: blur(10px); }
-    .scroll-thin::-webkit-scrollbar { width: 6px; }
-    .scroll-thin::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="dark" />
+<title>Doomscroller</title>
+<style>
+:root{
+  --bg:#000; --panel:rgba(28,28,30,.72); --panel2:rgba(44,44,46,.6); --fill:rgba(118,118,128,.24);
+  --sep:rgba(84,84,88,.45); --hair:rgba(255,255,255,.08);
+  --t1:#fff; --t2:rgba(235,235,245,.6); --t3:rgba(235,235,245,.3);
+  --blue:#0a84ff; --green:#30d158; --red:#ff453a; --orange:#ff9f0a; --pink:#ff375f; --purple:#bf5af2; --teal:#64d2ff;
+  --r:20px; --ease:cubic-bezier(.32,.72,0,1); --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--t1);
+  font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",Inter,"Helvetica Neue",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;letter-spacing:-.01em}
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;
+  background:radial-gradient(40% 40% at 20% 10%,rgba(10,132,255,.14),transparent 70%),
+             radial-gradient(35% 35% at 85% 90%,rgba(191,90,242,.12),transparent 70%);
+  animation:drift 30s var(--ease) infinite alternate}
+@keyframes drift{to{transform:translate3d(4%,-3%,0) scale(1.05)}}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+svg{display:block}
+
+/* layout */
+.app{height:100vh;display:grid;grid-template-columns:272px 1fr 300px;gap:10px;padding:10px}
+.panel{background:var(--panel);backdrop-filter:blur(40px) saturate(180%);-webkit-backdrop-filter:blur(40px) saturate(180%);
+  border:1px solid var(--hair);border-radius:var(--r);min-height:0;display:flex;flex-direction:column;
+  animation:rise .7s var(--ease) both}
+.app>:nth-child(2){animation-delay:.06s}.app>:nth-child(3){animation-delay:.12s}
+@keyframes rise{from{opacity:0;transform:translateY(12px) scale(.985)}}
+
+/* sidebar left */
+.side{padding:18px 14px 14px;gap:14px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 4px}
+.logo{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,var(--pink),var(--purple));display:grid;place-items:center;box-shadow:0 4px 14px rgba(255,55,95,.35)}
+.brand h1{font-size:15px;font-weight:600;letter-spacing:-.02em}
+.brand p{font-size:11px;color:var(--t2)}
+.label{font-size:11px;font-weight:500;color:var(--t2);padding:0 6px 6px;text-transform:uppercase;letter-spacing:.04em}
+.group{background:var(--panel2);border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 12px;position:relative;width:100%;text-align:left;transition:background .25s var(--ease)}
+.row+.row::before{content:"";position:absolute;top:0;left:12px;right:0;height:1px;background:var(--sep)}
+button.row:hover{background:rgba(255,255,255,.04)}
+button.row:active{background:rgba(255,255,255,.08)}
+.row .k{color:var(--t1)}
+.row .v{color:var(--t2);display:flex;align-items:center;gap:4px;max-width:60%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row .v span{overflow:hidden;text-overflow:ellipsis}
+.chev{width:7px;height:12px;flex:none;opacity:.5}
+
+/* segmented */
+.seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;margin:8px 12px}
+.seg button{position:relative;z-index:1;height:26px;font-size:12px;font-weight:500;color:var(--t2);transition:color .3s var(--ease)}
+.seg button.on{color:var(--t1)}
+.seg i{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:#636366;box-shadow:0 3px 8px rgba(0,0,0,.25);transition:transform .45s var(--ease),width .45s var(--ease)}
+
+/* toggle */
+.tg{width:44px;height:26px;border-radius:13px;background:var(--fill);position:relative;flex:none;transition:background .35s var(--ease)}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.3);transition:transform .45s var(--spring),width .2s var(--ease)}
+.tg.on{background:var(--green)}
+.tg.on::after{transform:translateX(18px)}
+.tg:active::after{width:26px}.tg.on:active::after{transform:translateX(14px)}
+
+/* stepper */
+.step{display:flex;background:var(--fill);border-radius:8px;overflow:hidden}
+.step button{width:30px;height:24px;font-size:16px;line-height:1;transition:background .2s}
+.step button:active{background:rgba(255,255,255,.12)}
+.step b{min-width:26px;display:grid;place-items:center;font-weight:500;font-variant-numeric:tabular-nums;border-inline:1px solid var(--sep)}
+
+/* primary button */
+.cta{margin-top:auto;height:44px;border-radius:12px;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;
+  background:var(--blue);box-shadow:0 6px 20px rgba(10,132,255,.35);transition:background .4s var(--ease),box-shadow .4s var(--ease),transform .25s var(--spring)}
+.cta:hover{filter:brightness(1.08)}
+.cta:active{transform:scale(.97)}
+.cta.stop{background:rgba(255,69,58,.18);color:var(--red);box-shadow:none}
+.btn{height:30px;padding:0 14px;border-radius:999px;background:var(--fill);font-weight:500;font-size:12px;display:inline-flex;align-items:center;gap:6px;transition:background .25s var(--ease),transform .25s var(--spring),opacity .25s}
+.btn:hover{background:rgba(118,118,128,.36)}
+.btn:active{transform:scale(.95)}
+.btn.blue{background:var(--blue)}.btn.blue:hover{filter:brightness(1.1)}
+.btn.red{background:rgba(255,69,58,.18);color:var(--red)}
+.btn:disabled{opacity:.35;pointer-events:none}
+
+/* center */
+.stage{padding:10px;gap:10px}
+.bar{display:flex;align-items:center;gap:8px;padding:2px 4px 0}
+.status{display:flex;align-items:center;gap:8px;flex:1;min-width:0;font-weight:500}
+.status span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:opacity .3s}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);flex:none;position:relative;transition:background .4s}
+.dot.live{background:var(--red)}
+.dot.live::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:pulse 1.6s var(--ease) infinite}
+@keyframes pulse{to{transform:scale(3);opacity:0}}
+.pill{height:28px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:all .3s var(--ease)}
+.pill.ok{background:rgba(48,209,88,.14);color:var(--green)}
+.pill.warn{background:rgba(255,159,10,.14);color:var(--orange)}
+.pill:active{transform:scale(.95)}
+.view{flex:1;min-height:0;border-radius:14px;background:#0b0b0c;border:1px solid var(--hair);position:relative;overflow:hidden;display:grid;place-items:center}
+.view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .5s var(--ease)}
+.view img.show{opacity:1}
+.ph{text-align:center;color:var(--t3);transition:opacity .5s var(--ease)}
+.ph svg{margin:0 auto 10px;opacity:.6}
+.ph b{display:block;color:var(--t2);font-size:15px;font-weight:600;margin-bottom:2px}
+.caption{position:absolute;left:12px;right:12px;bottom:12px;padding:12px 14px;border-radius:14px;background:rgba(30,30,32,.7);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);border:1px solid var(--hair);
+  transform:translateY(calc(100% + 20px));opacity:0;transition:transform .6s var(--ease),opacity .6s var(--ease)}
+.caption.show{transform:none;opacity:1}
+.caption .h{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--t2);margin-bottom:3px}
+.caption .h b{color:var(--t1);font-weight:600}
+.caption q{font-size:14px;quotes:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* right */
+.insight{padding:16px 14px 12px;gap:14px}
+.ringwrap{display:flex;align-items:center;gap:14px;padding:0 4px}
+.ring{position:relative;width:88px;height:88px;flex:none}
+.ring svg{transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:9;stroke-linecap:round}
+.ring .tr{stroke:rgba(255,55,95,.18)}
+.ring .fg{stroke:url(#rg);transition:stroke-dashoffset 1s var(--ease)}
+.ring div{position:absolute;inset:0;display:grid;place-items:center;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.ringtxt b{font-size:15px;font-weight:600;display:block}
+.ringtxt span{color:var(--t2);font-size:12px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.stat{background:var(--panel2);border-radius:12px;padding:10px 10px 8px}
+.stat b{display:block;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.03em;transition:transform .4s var(--spring)}
+.stat b.bump{transform:scale(1.18)}
+.stat span{color:var(--t2);font-size:11px}
+.fh{display:flex;align-items:center;justify-content:space-between;padding:0 4px}
+.fh b{font-size:13px;font-weight:600}
+.fh span{color:var(--t3);font-size:12px}
+.feed{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:6px;
+  -webkit-mask-image:linear-gradient(#000 75%,transparent);mask-image:linear-gradient(#000 75%,transparent)}
+.it{display:flex;gap:10px;padding:9px 10px;border-radius:12px;background:var(--panel2);text-align:left;width:100%;flex:none;
+  animation:slidein .55s var(--ease) both;transition:background .25s var(--ease),transform .25s var(--spring)}
+.it:hover{background:rgba(72,72,74,.6)}
+.it:active{transform:scale(.98)}
+@keyframes slidein{from{opacity:0;transform:translateY(-14px) scale(.96)}}
+.ic{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:12px}
+.it .m{min-width:0;flex:1}
+.it .t{display:flex;justify-content:space-between;gap:6px;font-size:12px}
+.it .t b{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.it .t span{color:var(--t3);flex:none}
+.it p{color:var(--t2);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.empty{color:var(--t3);text-align:center;padding:30px 10px;font-size:12px}
+.foot{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.foot .btn{justify-content:center;height:34px;border-radius:10px}
+
+/* modal */
+.scrim{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  opacity:0;pointer-events:none;transition:opacity .4s var(--ease)}
+.scrim.open{opacity:1;pointer-events:auto}
+.sheet{background:rgba(36,36,38,.86);backdrop-filter:blur(50px) saturate(180%);-webkit-backdrop-filter:blur(50px) saturate(180%);
+  border:1px solid var(--hair);border-radius:22px;box-shadow:0 30px 80px rgba(0,0,0,.6);max-width:calc(100vw - 40px);max-height:calc(100vh - 40px);overflow:hidden;
+  transform:translateY(24px) scale(.94);opacity:0;transition:transform .55s var(--ease),opacity .4s var(--ease);display:none}
+.scrim.open .sheet.cur{transform:none;opacity:1}
+.sheet.cur{display:flex;flex-direction:column}
+.sh{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px 12px}
+.sh h2{font-size:17px;font-weight:600;letter-spacing:-.02em}
+.sh p{color:var(--t2);font-size:12px}
+.x{width:28px;height:28px;border-radius:50%;background:var(--fill);display:grid;place-items:center;flex:none;transition:background .2s,transform .25s var(--spring)}
+.x:hover{background:rgba(118,118,128,.4)}.x:active{transform:scale(.9)}
+.sb{padding:0 18px 18px;display:flex;flex-direction:column;gap:12px;min-height:0}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:12px;color:var(--t2);display:flex;justify-content:space-between}
+.in{height:36px;border-radius:10px;background:var(--fill);border:1px solid transparent;padding:0 12px;outline:none;transition:border-color .25s,background .25s;width:100%}
+.in:focus{border-color:var(--blue);background:rgba(118,118,128,.3)}
+textarea.in{height:110px;padding:10px 12px;resize:none;font:12px/1.4 ui-monospace,"SF Mono",Menlo,monospace}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:5px 10px;border-radius:999px;background:var(--fill);font-size:12px;color:var(--t1);animation:pop .5s var(--spring) both}
+.chip em{font-style:normal;color:var(--pink);margin-left:4px}
+.chip.s{padding:3px 8px;font-size:11px;color:var(--t2)}
+@keyframes pop{from{opacity:0;transform:scale(.7)}}
+.nav{display:flex;align-items:center;gap:8px}
+.nav span{color:var(--t3);font-size:12px;font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+.fade{animation:fadeswap .45s var(--ease)}
+@keyframes fadeswap{from{opacity:0;transform:translateX(var(--dx,10px))}}
+
+/* menu popover */
+.menu{position:fixed;z-index:60;min-width:240px;padding:5px;border-radius:14px;background:rgba(44,44,46,.88);backdrop-filter:blur(40px) saturate(180%);-webkit-backdrop-filter:blur(40px) saturate(180%);
+  border:1px solid var(--hair);box-shadow:0 20px 50px rgba(0,0,0,.55);transform-origin:top left;transform:scale(.9);opacity:0;pointer-events:none;transition:transform .4s var(--ease),opacity .25s var(--ease)}
+.menu.open{transform:none;opacity:1;pointer-events:auto}
+.menu button{display:flex;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;transition:background .15s}
+.menu button:hover{background:var(--blue)}
+.menu button:hover small{color:rgba(255,255,255,.75)}
+.menu .ck{width:14px;flex:none;color:var(--blue)}
+.menu button:hover .ck{color:#fff}
+.menu small{display:block;color:var(--t2);font-size:11px}
+
+/* dispatch */
+.disp{display:grid;grid-template-columns:min(52vh,420px) 300px;gap:18px}
+.disp img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;background:#111}
+.disp h3{font-size:19px;font-weight:600;letter-spacing:-.02em;line-height:1.25}
+.disp .cap{color:var(--t2);font-size:13px;flex:1;overflow:hidden;display:-webkit-box;-webkit-line-clamp:12;-webkit-box-orient:vertical}
+.disp .col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.tag{align-self:flex-start;font-size:11px;font-weight:600;padding:3px 8px;border-radius:6px}
+.tag.ok{background:rgba(48,209,88,.15);color:var(--green)}.tag.d{background:rgba(255,159,10,.15);color:var(--orange)}
+
+/* remote */
+.remote{position:relative;width:min(860px,calc(100vw - 80px));aspect-ratio:1280/800;max-height:calc(100vh - 260px);border-radius:12px;overflow:hidden;background:#0b0b0c;border:1px solid var(--hair);display:grid;place-items:center;color:var(--t3)}
+.remote img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;cursor:crosshair;opacity:0;transition:opacity .4s var(--ease)}
+.remote img.show{opacity:1}
+.ripple{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:2px solid var(--blue);pointer-events:none;animation:rip .6s var(--ease) forwards}
+@keyframes rip{from{transform:scale(.2);opacity:1}to{transform:scale(1.6);opacity:0}}
+.hstack{display:flex;gap:8px;align-items:center}
+.hint{color:var(--t2);font-size:12px;min-height:17px;transition:opacity .3s}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:22px;z-index:80;transform:translate(-50%,30px) scale(.95);opacity:0;padding:10px 16px;border-radius:999px;
+  background:rgba(58,58,60,.9);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);border:1px solid var(--hair);box-shadow:0 12px 30px rgba(0,0,0,.4);
+  font-weight:500;transition:transform .5s var(--spring),opacity .3s var(--ease);pointer-events:none;max-width:70vw}
+.toast.show{transform:translate(-50%,0);opacity:1}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media (max-width:1100px){.app{grid-template-columns:250px 1fr 260px}}
+</style>
 </head>
-<body class="min-h-screen p-4 md:p-6">
-  <div class="max-w-7xl mx-auto space-y-5">
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff375f"/><stop offset="1" stop-color="#bf5af2"/></linearGradient>
+  <symbol id="chev" viewBox="0 0 7 12"><path d="M1 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="xm" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+</defs></svg>
 
-    <!-- Header -->
-    <header class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <div class="flex items-center gap-3">
-          <span id="statusDot" class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
-          <h1 class="text-xl md:text-2xl font-bold tracking-tight text-white">AGENTIC DOOMSCROLLER</h1>
-          <span class="text-xs px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 font-medium">AI BRAINROT SANDBOX</span>
-        </div>
-        <p id="statusText" class="text-sm text-slate-400 mt-1">Idle — waiting for orders</p>
-      </div>
-      <div class="flex items-center gap-3">
-        <span id="sessionBadge" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
-          IG Session: checking...
-        </span>
-        <button onclick="openLoginModal()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm font-medium transition">
-          Remote IG Login
-        </button>
-      </div>
-    </header>
-
-    <!-- Main Grid -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-
-      <!-- Left Column: Controls + Dopamine -->
-      <section class="lg:col-span-4 space-y-5">
-        <div class="glass rounded-2xl p-5 space-y-4">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Launch Controls</h2>
-
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs text-slate-400 mb-1">Provider</label>
-              <select id="providerSelect" onchange="onProviderChange()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm">
-                <option value="openrouter">OpenRouter</option>
-                <option value="nvidia">NVIDIA NIM</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs text-slate-400 mb-1">Feed Mode</label>
-              <select id="feedModeSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm">
-                <option value="instagram">Live Instagram</option>
-                <option value="simulated">Simulated (Test Key)</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label class="block text-xs text-slate-400 mb-1">Vision / LLM Model</label>
-            <input id="modelInput" list="modelSuggestions" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" placeholder="model id" />
-            <datalist id="modelSuggestions"></datalist>
-          </div>
-
-          <div>
-            <label class="block text-xs text-slate-400 mb-1">
-              API Key <span id="envKeyHint" class="text-emerald-400"></span>
-            </label>
-            <input id="apiKeyInput" type="password" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" placeholder="Leave blank to use server .env key" />
-          </div>
-
-          <div>
-            <label class="block text-xs text-slate-400 mb-1">AI Persona</label>
-            <select id="personaSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"></select>
-          </div>
-
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs text-slate-400 mb-1">Posts to Scroll</label>
-              <input id="maxPostsInput" type="number" min="1" max="30" value="6" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div class="flex flex-col justify-end gap-2 pb-1">
-              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input id="dryRunCheck" type="checkbox" checked class="accent-rose-500 w-4 h-4" />
-                <span>Dry-Run (safe mode)</span>
-              </label>
-              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input id="autoPostCheck" type="checkbox" checked class="accent-violet-500 w-4 h-4" />
-                <span>Make dispatch post</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="flex gap-3 pt-1">
-            <button id="startBtn" onclick="startDoomscroll()" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-violet-600 hover:opacity-90 font-semibold text-sm text-white shadow-lg shadow-rose-500/20 transition">
-              Start Doomscroll
-            </button>
-            <button id="stopBtn" onclick="stopDoomscroll()" disabled class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-600 text-sm font-medium">
-              Stop
-            </button>
-          </div>
-        </div>
-
-        <!-- Dopamine & Stats -->
-        <div class="glass rounded-2xl p-5 space-y-4">
-          <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Dopamine Meter</h2>
-            <span id="dopamineVal" class="text-lg font-bold text-rose-400">50%</span>
-          </div>
-          <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden">
-            <div id="dopamineBar" class="h-full bg-gradient-to-r from-violet-500 via-rose-500 to-amber-400 transition-all duration-500" style="width: 50%"></div>
-          </div>
-          <div class="grid grid-cols-3 gap-2 text-center pt-1">
-            <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
-              <div id="statPosts" class="text-lg font-bold text-white">0</div>
-              <div class="text-[11px] text-slate-400">Scrolled</div>
-            </div>
-            <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
-              <div id="statLikes" class="text-lg font-bold text-rose-400">0</div>
-              <div class="text-[11px] text-slate-400">Likes</div>
-            </div>
-            <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
-              <div id="statComments" class="text-lg font-bold text-violet-400">0</div>
-              <div class="text-[11px] text-slate-400">Comments</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Persistent Obsessions -->
-        <div class="glass rounded-2xl p-5 space-y-3">
-          <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Persistent Obsessions</h2>
-            <span id="memoryTotal" class="text-xs text-slate-500">0 memories</span>
-          </div>
-          <div id="obsessionsList" class="flex flex-wrap gap-2 text-xs">
-            <span class="text-slate-500">No obsessions formed yet.</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Right Column: Live Viewport + Inner Monologue + Generated Posts -->
-      <section class="lg:col-span-8 space-y-5">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <!-- Live Eyes -->
-          <div class="glass rounded-2xl p-4 flex flex-col">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Live Browser Eyes</h2>
-              <span class="text-xs text-slate-500">Playwright Viewport</span>
-            </div>
-            <div class="flex-1 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden flex items-center justify-center min-h-[260px]">
-              <img id="liveViewport" class="w-full h-full object-contain hidden" alt="Live viewport" />
-              <div id="viewportPlaceholder" class="text-center p-6 text-slate-500 text-sm">
-                Viewport stream appears here when scrolling Instagram.
-              </div>
-            </div>
-          </div>
-
-          <!-- Inner Monologue Stream -->
-          <div class="glass rounded-2xl p-4 flex flex-col">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Live Inner Monologue</h2>
-              <button onclick="clearFeed()" class="text-xs text-slate-500 hover:text-slate-300">Clear</button>
-            </div>
-            <div id="thoughtFeed" class="flex-1 space-y-3 max-h-[340px] overflow-y-auto scroll-thin pr-1 text-sm">
-              <div class="text-slate-500 text-xs">Hit "Start Doomscroll" to watch the AI react in real time.</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Generated Posts Gallery -->
-        <div class="glass rounded-2xl p-5 space-y-4">
-          <div class="flex items-center justify-between">
-            <div>
-              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">AI Dispatch Posts ("Posts It Talks About")</h2>
-              <p class="text-xs text-slate-500">Generated after each session from its scroll memories. Publish directly to IG anytime.</p>
-            </div>
-            <button onclick="refreshMemory()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700">Refresh</button>
-          </div>
-          <div id="postsGallery" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="text-xs text-slate-500">No dispatch posts generated yet.</div>
-          </div>
-        </div>
-      </section>
+<div class="app">
+  <!-- LEFT: controls -->
+  <aside class="panel side">
+    <div class="brand">
+      <div class="logo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M12 4v16M6 14l6 6 6-6"/></svg></div>
+      <div><h1>Doomscroller</h1><p>Autonomous feed agent</p></div>
     </div>
-  </div>
 
-  <!-- Remote Login Modal -->
-  <div id="loginModal" class="fixed inset-0 bg-black/80 hidden items-center justify-center p-4 z-50">
-    <div class="glass rounded-2xl max-w-4xl w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-lg font-bold text-white">Remote Instagram Login Sandbox</h3>
-          <p class="text-xs text-slate-400">Click directly on the browser preview below to focus fields, type credentials, then Save Session to persistent disk.</p>
-        </div>
-        <button onclick="closeLoginModal()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm">Close</button>
+    <div>
+      <div class="label">Brain</div>
+      <div class="group">
+        <div class="seg" id="provSeg"></div>
+        <button class="row" onclick="openSheet('brain')"><span class="k">Model</span><span class="v"><span id="modelLbl">—</span><svg class="chev"><use href="#chev"/></svg></span></button>
       </div>
-
-      <div class="flex flex-wrap gap-2 items-center">
-        <button onclick="openRemoteBrowser()" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white">1. Open IG Login Page</button>
-        <input id="remoteTypeInput" type="text" placeholder="Text to type into focused field..." class="flex-1 min-w-[200px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
-        <button onclick="sendRemoteType(false)" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs">Type</button>
-        <button onclick="sendRemoteType(true)" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs">Type + Enter</button>
-        <button onclick="saveRemoteSession()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">2. Save Session</button>
-      </div>
-
-      <div id="remoteStatus" class="text-xs text-slate-400">Click "1. Open IG Login Page" to launch Chromium in the cloud sandbox.</div>
-
-      <div class="bg-slate-950 rounded-xl border border-slate-700 overflow-hidden">
-        <img id="remoteImg" onclick="handleRemoteClick(event)" class="w-full cursor-crosshair hidden" alt="Remote browser" />
-      </div>
-
-      <details class="bg-slate-900/70 rounded-xl p-3 border border-slate-800">
-        <summary class="text-xs font-medium text-slate-300 cursor-pointer">Or paste Playwright storage_state.json (exported locally)</summary>
-        <div class="mt-3 space-y-2">
-          <textarea id="storageStatePaste" rows="4" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs font-mono" placeholder='{"cookies": [...], "origins": [...]}'></textarea>
-          <button onclick="uploadStorageState()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs">Import Session JSON</button>
-        </div>
-      </details>
     </div>
-  </div>
+
+    <div>
+      <div class="label">Feed</div>
+      <div class="group">
+        <div class="seg" id="feedSeg"></div>
+        <button class="row" id="personaBtn" onclick="openPersonaMenu(this)"><span class="k">Persona</span><span class="v"><span id="personaLbl">—</span><svg class="chev"><use href="#chev"/></svg></span></button>
+        <div class="row"><span class="k">Posts</span>
+          <div class="step"><button onclick="stepPosts(-1)">−</button><b id="postsLbl">6</b><button onclick="stepPosts(1)">+</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="label">Behavior</div>
+      <div class="group">
+        <div class="row"><span class="k">Dry run</span><button class="tg on" id="tgDry" onclick="toggle('dryRun',this)" aria-label="Dry run"></button></div>
+        <div class="row"><span class="k">Auto-post dispatch</span><button class="tg on" id="tgAuto" onclick="toggle('autoPost',this)" aria-label="Auto post"></button></div>
+      </div>
+    </div>
+
+    <button class="cta" id="cta" onclick="ctaClick()">
+      <svg width="14" height="14" viewBox="0 0 14 14" id="ctaIcon"><path d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>
+      <span id="ctaLbl">Start Doomscroll</span>
+    </button>
+  </aside>
+
+  <!-- CENTER: viewport -->
+  <main class="panel stage">
+    <div class="bar">
+      <div class="status"><i class="dot" id="dot"></i><span id="statusText">Connecting…</span></div>
+      <button class="pill warn" id="sessPill" onclick="openSheet('login')">IG not logged in</button>
+    </div>
+    <div class="view">
+      <div class="ph" id="ph">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10.5 18.5h3"/></svg>
+        <b>Nothing on screen yet</b>Start a session to watch the agent scroll.
+      </div>
+      <img id="viewImg" alt="Live viewport" />
+      <div class="caption" id="caption"></div>
+    </div>
+  </main>
+
+  <!-- RIGHT: insight -->
+  <aside class="panel insight">
+    <div class="ringwrap">
+      <div class="ring">
+        <svg width="88" height="88" viewBox="0 0 88 88"><circle class="tr" cx="44" cy="44" r="38"/><circle class="fg" id="ringFg" cx="44" cy="44" r="38" stroke-dasharray="238.76" stroke-dashoffset="119"/></svg>
+        <div id="dopVal">50</div>
+      </div>
+      <div class="ringtxt"><b>Dopamine</b><span id="dopMood">Neutral</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="stPosts">0</b><span>Seen</span></div>
+      <div class="stat"><b id="stLikes">0</b><span>Likes</span></div>
+      <div class="stat"><b id="stComments">0</b><span>Comments</span></div>
+    </div>
+    <div class="fh"><b>Thoughts</b><span id="thCount"></span></div>
+    <div class="feed" id="feed"><div class="empty">The agent’s inner monologue will appear here.</div></div>
+    <div class="foot">
+      <button class="btn" onclick="openSheet('memory')">Memory</button>
+      <button class="btn" onclick="openDispatch()">Dispatches <span id="dispCount" style="color:var(--t3)"></span></button>
+    </div>
+  </aside>
+</div>
+
+<!-- MODALS -->
+<div class="scrim" id="scrim" onmousedown="if(event.target===this)closeSheet()">
+
+  <section class="sheet" id="sh-brain" style="width:400px">
+    <div class="sh"><div><h2>Model</h2><p id="brainSub"></p></div><button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div>
+    <div class="sb">
+      <div class="field"><label>Model ID</label><input class="in" id="modelIn" list="modelList" spellcheck="false" oninput="S.model=this.value.trim();syncLabels()" /><datalist id="modelList"></datalist></div>
+      <div class="field"><label>API key <span id="keyHint"></span></label><input class="in" id="keyIn" type="password" placeholder="Optional if set in .env" oninput="S.apiKey=this.value.trim()" /></div>
+      <div class="chips" id="modelChips"></div>
+      <button class="btn blue" style="align-self:flex-end" onclick="closeSheet()">Done</button>
+    </div>
+  </section>
+
+  <section class="sheet" id="sh-memory" style="width:460px">
+    <div class="sh"><div><h2>Memory</h2><p id="memSub">—</p></div><button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div>
+    <div class="sb"><div class="label" style="padding:0">Obsessions</div><div class="chips" id="obs"></div></div>
+  </section>
+
+  <section class="sheet" id="sh-thought" style="width:440px">
+    <div class="sh"><div class="nav"><button class="x" onclick="navThought(1)" aria-label="Older"><svg width="7" height="12" style="transform:scaleX(-1)"><use href="#chev"/></svg></button><span id="thPos"></span><button class="x" onclick="navThought(-1)" aria-label="Newer"><svg width="7" height="12"><use href="#chev"/></svg></button></div>
+      <button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div>
+    <div class="sb" id="thBody"></div>
+  </section>
+
+  <section class="sheet" id="sh-dispatch">
+    <div class="sh"><div><h2>Dispatches</h2><p>Posts the agent designed from its scroll diary</p></div>
+      <div class="hstack"><div class="nav"><button class="x" onclick="navPost(-1)"><svg width="7" height="12" style="transform:scaleX(-1)"><use href="#chev"/></svg></button><span id="dPos"></span><button class="x" onclick="navPost(1)"><svg width="7" height="12"><use href="#chev"/></svg></button></div>
+      <button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div></div>
+    <div class="sb" id="dBody"></div>
+  </section>
+
+  <section class="sheet" id="sh-login">
+    <div class="sh"><div><h2>Instagram Session</h2><p>Use a dedicated or burner account.</p></div>
+      <div class="hstack"><div class="seg" id="loginSeg" style="margin:0;width:220px"></div>
+      <button class="x" onclick="closeSheet()"><svg width="10" height="10"><use href="#xm"/></svg></button></div></div>
+    <div class="sb" id="loginRemote">
+      <div class="remote" id="remoteBox"><span id="remotePh">Launch the sandbox browser to begin</span><img id="remoteImg" alt="Remote browser" onclick="remoteClick(event)" /></div>
+      <div class="hstack">
+        <button class="btn" onclick="openRemote()">Launch browser</button>
+        <input class="in" id="typeIn" placeholder="Click a field above, then type here…" style="flex:1;height:30px;border-radius:999px" onkeydown="if(event.key==='Enter'){event.preventDefault();remoteType(true)}" />
+        <button class="btn" onclick="remoteType(false)">Type</button>
+        <button class="btn blue" onclick="saveRemote()">Save session</button>
+      </div>
+      <div class="hint" id="remoteHint"></div>
+    </div>
+    <div class="sb" id="loginImport" style="display:none;width:520px">
+      <div class="field"><label>Playwright storage_state.json</label><textarea class="in" id="ssIn" placeholder='{"cookies":[…],"origins":[…]}'></textarea></div>
+      <button class="btn blue" style="align-self:flex-end" onclick="importSession()">Import session</button>
+    </div>
+  </section>
+
+  <section class="sheet" id="sh-confirm" style="width:300px;text-align:center">
+    <div class="sb" style="padding-top:20px"><h2 style="font-size:15px;font-weight:600" id="cfT"></h2><p style="color:var(--t2);font-size:12px" id="cfM"></p>
+      <div class="foot" style="margin-top:6px"><button class="btn" onclick="cfDone(false)">Cancel</button><button class="btn blue" onclick="cfDone(true)">Confirm</button></div></div>
+  </section>
+</div>
+
+<div class="menu" id="menu"></div>
+<div class="toast" id="toast"></div>
 
 <script>
-let appConfig = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const S = {cfg:null, provider:'openrouter', feed:'instagram', persona:null, model:'', apiKey:'', maxPosts:6,
+  dryRun:true, autoPost:true, running:false, thoughts:[], posts:[], pIdx:0, tIdx:0, sheet:null};
 
-async function init() {
-  const res = await fetch('/api/config');
-  appConfig = await res.json();
+/* ---------- primitives ---------- */
+function segment(el, items, value, onPick){
+  el.innerHTML = items.map(([v,l]) => `<button data-v="${v}">${l}</button>`).join('') + '<i></i>';
+  const pill = el.querySelector('i');
+  const set = (v, anim=true) => {
+    const btns = [...el.querySelectorAll('button')];
+    const i = Math.max(0, btns.findIndex(b => b.dataset.v === v));
+    btns.forEach((b,j) => b.classList.toggle('on', j===i));
+    if (!anim) pill.style.transition = 'none';
+    pill.style.width = `calc((100% - 4px) / ${btns.length})`;
+    pill.style.transform = `translateX(${i*100}%)`;
+    if (!anim) requestAnimationFrame(() => pill.style.transition = '');
+  };
+  el.onclick = e => { const b = e.target.closest('button'); if (b){ set(b.dataset.v); onPick(b.dataset.v); } };
+  set(value, false);
+  return set;
+}
+let toastT;
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2800); }
 
-  const pSel = document.getElementById('personaSelect');
-  pSel.innerHTML = appConfig.personas.map(p => `<option value="${p.id}">${p.name} — ${p.tagline}</option>`).join('');
+function openSheet(name){
+  closeMenu();
+  document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('cur', s.id === 'sh-'+name));
+  S.sheet = name;
+  requestAnimationFrame(() => requestAnimationFrame(() => $('scrim').classList.add('open')));
+}
+function closeSheet(){
+  $('scrim').classList.remove('open'); S.sheet = null;
+  if (cfResolve) { cfResolve(false); cfResolve = null; }
+}
+let cfResolve = null;
+function confirmBox(title, msg){
+  $('cfT').textContent = title; $('cfM').textContent = msg; openSheet('confirm');
+  return new Promise(r => cfResolve = r);
+}
+function cfDone(v){ const r = cfResolve; cfResolve = null; closeSheet(); r && r(v); }
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeMenu(); closeSheet(); }
+  if (S.sheet === 'thought' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) navThought(e.key === 'ArrowLeft' ? 1 : -1);
+  if (S.sheet === 'dispatch' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) navPost(e.key === 'ArrowLeft' ? -1 : 1);
+});
 
-  onProviderChange();
-  updateSessionBadge(appConfig.has_saved_session);
-  applyState(appConfig.state);
+function closeMenu(){ $('menu').classList.remove('open'); }
+document.addEventListener('mousedown', e => { if (!e.target.closest('#menu,#personaBtn')) closeMenu(); });
+
+function setNum(id, v){
+  const el = $(id); if (el.textContent == v) return;
+  el.textContent = v; el.classList.add('bump'); setTimeout(() => el.classList.remove('bump'), 220);
+}
+
+/* ---------- init ---------- */
+async function init(){
+  S.cfg = await (await fetch('/api/config')).json();
+  S.persona = S.cfg.personas[0]?.id;
+  const provs = Object.entries(S.cfg.providers).map(([k,v]) => [k, v.name.replace(/ NIM$/,'')]);
+  segment($('provSeg'), provs, S.provider, v => { S.provider = v; onProvider(); });
+  segment($('feedSeg'), [['instagram','Instagram'],['simulated','Simulated']], S.feed, v => S.feed = v);
+  segment($('loginSeg'), [['remote','Remote'],['import','Import JSON']], 'remote', v => {
+    $('loginRemote').style.display = v==='remote' ? '' : 'none';
+    $('loginImport').style.display = v==='import' ? '' : 'none';
+    $('loginImport').classList.remove('fade'); void $('loginImport').offsetWidth; $(v==='remote'?'loginRemote':'loginImport').classList.add('fade');
+  });
+  onProvider();
+  setSession(S.cfg.has_saved_session);
+  applyState(S.cfg.state);
   await refreshMemory();
-  connectSSE();
+  connect();
 }
 
-function onProviderChange() {
-  if (!appConfig) return;
-  const prov = document.getElementById('providerSelect').value;
-  const info = appConfig.providers[prov];
-  document.getElementById('modelInput').value = info.default_model;
-  document.getElementById('modelSuggestions').innerHTML = info.suggested_models.map(m => `<option value="${m}">`).join('');
-  document.getElementById('envKeyHint').textContent = info.has_env_key ? '(env key detected)' : '(enter key or set .env)';
+function onProvider(){
+  const p = S.cfg.providers[S.provider];
+  S.model = p.default_model; $('modelIn').value = S.model;
+  $('modelList').innerHTML = p.suggested_models.map(m => `<option value="${esc(m)}">`).join('');
+  $('modelChips').innerHTML = p.suggested_models.map(m => `<button class="chip s" onclick="pickModel(this.dataset.m)" data-m="${esc(m)}">${esc(m.split('/').pop())}</button>`).join('');
+  $('keyHint').textContent = p.has_env_key ? 'Found in .env' : 'Not set in .env';
+  $('keyHint').style.color = p.has_env_key ? 'var(--green)' : 'var(--orange)';
+  $('brainSub').textContent = p.name;
+  syncLabels();
+}
+function pickModel(m){ S.model = m; $('modelIn').value = m; syncLabels(); }
+function syncLabels(){
+  $('modelLbl').textContent = (S.model || 'Default').split('/').pop();
+  const p = S.cfg.personas.find(x => x.id === S.persona);
+  $('personaLbl').textContent = p ? p.name : '—';
+  $('postsLbl').textContent = S.maxPosts;
+}
+function stepPosts(d){ S.maxPosts = Math.min(30, Math.max(1, S.maxPosts + d)); syncLabels(); }
+function toggle(k, el){ S[k] = !S[k]; el.classList.toggle('on', S[k]); }
+
+function openPersonaMenu(btn){
+  const m = $('menu');
+  if (m.classList.contains('open')) return closeMenu();
+  m.innerHTML = S.cfg.personas.map(p => `<button data-id="${esc(p.id)}"><span class="ck">${p.id===S.persona?'✓':''}</span><span>${esc(p.name)}<small>${esc(p.tagline)}</small></span></button>`).join('');
+  m.onclick = e => { const b = e.target.closest('button'); if (b){ S.persona = b.dataset.id; syncLabels(); closeMenu(); } };
+  const r = btn.getBoundingClientRect();
+  m.style.left = (r.left + 8) + 'px'; m.style.top = (r.bottom + 4) + 'px';
+  requestAnimationFrame(() => m.classList.add('open'));
 }
 
-function updateSessionBadge(hasSession) {
-  const el = document.getElementById('sessionBadge');
-  el.textContent = hasSession ? 'IG Session: Saved' : 'IG Session: Not Logged In';
-  el.className = hasSession
-    ? 'text-xs px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
-    : 'text-xs px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300';
+/* ---------- state ---------- */
+function setSession(ok){
+  const p = $('sessPill');
+  p.className = 'pill ' + (ok ? 'ok' : 'warn');
+  p.textContent = ok ? '● IG session saved' : 'IG not logged in';
 }
-
-function applyState(st) {
+function setRunning(r){
+  S.running = r;
+  $('dot').classList.toggle('live', r);
+  $('cta').classList.toggle('stop', r);
+  $('ctaLbl').textContent = r ? 'Stop Session' : 'Start Doomscroll';
+  $('ctaIcon').innerHTML = r ? '<rect x="2.5" y="2.5" width="9" height="9" rx="2" fill="currentColor"/>' : '<path d="M3 1.5v11l9-5.5z" fill="currentColor"/>';
+}
+function setStatus(t){ $('statusText').textContent = t; }
+function applyState(st){
   if (!st) return;
-  document.getElementById('statusText').textContent = st.status_text || 'Idle';
-  document.getElementById('startBtn').disabled = !!st.running;
-  document.getElementById('stopBtn').disabled = !st.running;
-  document.getElementById('statusDot').className = st.running
-    ? 'w-3 h-3 rounded-full bg-rose-500 animate-ping'
-    : 'w-3 h-3 rounded-full bg-emerald-400';
+  setStatus(st.status_text || 'Idle');
+  setRunning(!!st.running);
   setDopamine(st.dopamine ?? 50);
-  document.getElementById('statPosts').textContent = st.posts_seen ?? 0;
-  document.getElementById('statLikes').textContent = st.likes ?? 0;
-  document.getElementById('statComments').textContent = st.comments ?? 0;
-  if (st.last_screenshot_b64) showViewport(st.last_screenshot_b64);
+  setNum('stPosts', st.posts_seen ?? 0); setNum('stLikes', st.likes ?? 0); setNum('stComments', st.comments ?? 0);
+  if (st.last_screenshot_b64) showView(st.last_screenshot_b64);
 }
-
-function setDopamine(val) {
-  document.getElementById('dopamineVal').textContent = `${val}%`;
-  document.getElementById('dopamineBar').style.width = `${Math.max(4, Math.min(100, val))}%`;
+function setDopamine(v){
+  v = Math.max(0, Math.min(100, Math.round(v)));
+  $('ringFg').style.strokeDashoffset = 238.76 * (1 - Math.max(.02, v/100));
+  $('dopVal').textContent = v;
+  $('dopMood').textContent = v >= 80 ? 'Hooked' : v >= 60 ? 'Buzzing' : v >= 40 ? 'Neutral' : v >= 20 ? 'Bored' : 'Numb';
 }
-
-function showViewport(b64) {
-  const img = document.getElementById('liveViewport');
+function showView(b64){
+  const img = $('viewImg');
+  img.onload = () => { img.classList.add('show'); $('ph').style.opacity = 0; };
   img.src = `data:image/jpeg;base64,${b64}`;
-  img.classList.remove('hidden');
-  document.getElementById('viewportPlaceholder').classList.add('hidden');
 }
 
-function appendThought(html) {
-  const feed = document.getElementById('thoughtFeed');
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  feed.prepend(div);
+/* ---------- thoughts ---------- */
+const KIND = {
+  skip:  ['var(--t3)','rgba(118,118,128,.24)','↓'],
+  like:  ['var(--pink)','rgba(255,55,95,.16)','♥'],
+  comment:['var(--blue)','rgba(10,132,255,.16)','✎'],
+  start: ['var(--purple)','rgba(191,90,242,.16)','▶'],
+  post:  ['var(--green)','rgba(48,209,88,.16)','✦'],
+  error: ['var(--red)','rgba(255,69,58,.16)','!'],
+  end:   ['var(--teal)','rgba(100,210,255,.16)','■'],
+};
+function kindOf(t){ return KIND[t.kind] || KIND[t.action] || KIND.like; }
+function addThought(t){
+  t.time = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  S.thoughts.unshift(t);
+  if (S.thoughts.length > 300) S.thoughts.pop();
+  renderFeed();
+}
+function renderFeed(){
+  const f = $('feed');
+  $('thCount').textContent = S.thoughts.length ? S.thoughts.length : '';
+  if (!S.thoughts.length) return;
+  const head = S.thoughts.slice(0, 12).map((t,i) => {
+    const [c,bg,ic] = kindOf(t);
+    return `<button class="it" style="${i?'animation:none':''}" onclick="openThought(${i})">
+      <span class="ic" style="color:${c};background:${bg}">${ic}</span>
+      <span class="m"><span class="t"><b>${esc(t.title)}</b><span>${esc(t.tag || t.time)}</span></span><p>${esc(t.body)}</p></span></button>`;
+  }).join('');
+  f.innerHTML = head;
+}
+function openThought(i){ S.tIdx = i; renderThought(0); openSheet('thought'); }
+function navThought(d){ const n = S.tIdx + d; if (n < 0 || n >= S.thoughts.length) return; S.tIdx = n; renderThought(d); }
+function renderThought(d){
+  const t = S.thoughts[S.tIdx]; if (!t) return;
+  const [c,bg,ic] = kindOf(t);
+  $('thPos').textContent = `${S.thoughts.length - S.tIdx} / ${S.thoughts.length}`;
+  const b = $('thBody');
+  b.innerHTML = `<div class="hstack"><span class="ic" style="width:36px;height:36px;font-size:15px;color:${c};background:${bg}">${ic}</span>
+      <div><div style="font-size:15px;font-weight:600">${esc(t.title)}</div><div style="color:var(--t2);font-size:12px">${esc(t.tag||'')} · ${esc(t.time)}</div></div></div>
+    ${t.visual ? `<p style="color:var(--t2)">${esc(t.visual)}</p>` : ''}
+    <p style="font-size:15px;line-height:1.45">${t.quote ? '“'+esc(t.body)+'”' : esc(t.body)}</p>
+    ${t.comment ? `<div style="padding:10px 12px;border-radius:12px;background:rgba(10,132,255,.14);color:#9fcfff">Commented: “${esc(t.comment)}”</div>` : ''}
+    ${t.topics?.length ? `<div class="chips">${t.topics.map(x => `<span class="chip s">#${esc(x)}</span>`).join('')}</div>` : ''}`;
+  b.style.setProperty('--dx', (d > 0 ? -12 : d < 0 ? 12 : 0) + 'px');
+  b.classList.remove('fade'); void b.offsetWidth; b.classList.add('fade');
+}
+function showCaption(msg){
+  const c = $('caption');
+  c.innerHTML = `<div class="h"><b>@${esc(msg.author)}</b><span>${esc(msg.action)} · ${esc(msg.interest_score)}/10</span></div><q>${esc(msg.thought)}</q>`;
+  c.classList.remove('show'); void c.offsetWidth; c.classList.add('show');
 }
 
-function clearFeed() {
-  document.getElementById('thoughtFeed').innerHTML = '';
-}
-
-function connectSSE() {
+/* ---------- stream ---------- */
+function connect(){
   const es = new EventSource('/api/stream');
-  es.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.type === 'state') {
-      applyState(msg.state);
-    } else if (msg.type === 'status') {
-      document.getElementById('statusText').textContent = msg.text;
-    } else if (msg.type === 'session_start') {
-      document.getElementById('startBtn').disabled = true;
-      document.getElementById('stopBtn').disabled = false;
-      appendThought(`<div class="p-3 rounded-xl bg-violet-500/10 border border-violet-500/30 text-xs text-violet-200">
-        Started session #${msg.session_id} as <b>${msg.persona}</b> via <b>${msg.provider}</b> (${msg.dry_run ? 'DRY RUN' : 'LIVE'}).
-      </div>`);
-    } else if (msg.type === 'scroll_event') {
-      setDopamine(msg.dopamine);
-      document.getElementById('statPosts').textContent = msg.step;
-      if (msg.screenshot_b64) showViewport(msg.screenshot_b64);
-      const badgeColor = msg.action === 'skip' ? 'bg-slate-700 text-slate-300' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30';
-      appendThought(`<div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
-        <div class="flex items-center justify-between text-xs">
-          <span class="font-semibold text-white">@${msg.author}</span>
-          <span class="px-2 py-0.5 rounded-full ${badgeColor} uppercase text-[10px] font-bold">${msg.action} • ${msg.interest_score}/10</span>
-        </div>
-        <div class="text-xs text-slate-400">${msg.visual_summary}</div>
-        <div class="text-sm text-slate-100 italic">"${msg.thought}"</div>
-        ${msg.comment_text ? `<div class="text-xs text-violet-300">💬 Comment: "${msg.comment_text}"</div>` : ''}
-        <div class="flex flex-wrap gap-1 pt-1">${(msg.topics||[]).map(t => `<span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">#${t}</span>`).join('')}</div>
-      </div>`);
-      refreshMemory();
-    } else if (msg.type === 'post_generated') {
-      appendThought(`<div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
-        🎨 Generated Dispatch Post: <b>${msg.headline}</b> — ${msg.publish_note}
-      </div>`);
-      refreshMemory();
-    } else if (msg.type === 'error') {
-      if (msg.screenshot_b64) showViewport(msg.screenshot_b64);
-      appendThought(`<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200">⚠️ ${msg.text}</div>`);
-    } else if (msg.type === 'session_end') {
-      document.getElementById('startBtn').disabled = false;
-      document.getElementById('stopBtn').disabled = true;
-      document.getElementById('statusDot').className = 'w-3 h-3 rounded-full bg-emerald-400';
-      document.getElementById('statusText').textContent = `Session #${msg.session_id} finished (${msg.status})`;
-      document.getElementById('statLikes').textContent = msg.likes;
-      document.getElementById('statComments').textContent = msg.comments;
-      refreshMemory();
+  es.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    switch (m.type) {
+      case 'state': applyState(m.state); break;
+      case 'status': setStatus(m.text); break;
+      case 'session_start':
+        setRunning(true);
+        addThought({kind:'start', title:`Session #${m.session_id}`, tag: m.dry_run ? 'Dry run' : 'Live',
+          body:`Started as ${m.persona} via ${m.provider}.`});
+        break;
+      case 'scroll_event':
+        setDopamine(m.dopamine); setNum('stPosts', m.step);
+        if (m.screenshot_b64) showView(m.screenshot_b64);
+        showCaption(m);
+        addThought({action:m.action, title:'@'+m.author, tag:`${m.action} · ${m.interest_score}/10`, body:m.thought, quote:true,
+          visual:m.visual_summary, comment:m.comment_text, topics:m.topics || []});
+        refreshMemory();
+        break;
+      case 'post_generated':
+        addThought({kind:'post', title:'Dispatch designed', tag:'Post', body:`${m.headline} — ${m.publish_note}`});
+        toast('New dispatch: ' + m.headline);
+        refreshMemory();
+        break;
+      case 'error':
+        if (m.screenshot_b64) showView(m.screenshot_b64);
+        addThought({kind:'error', title:'Error', tag:'Error', body:m.text});
+        toast(m.text);
+        break;
+      case 'session_end':
+        setRunning(false);
+        setStatus(`Session #${m.session_id} finished (${m.status})`);
+        setNum('stLikes', m.likes); setNum('stComments', m.comments);
+        $('caption').classList.remove('show');
+        addThought({kind:'end', title:`Session #${m.session_id} ended`, tag:m.status, body:`${m.likes} likes · ${m.comments} comments`});
+        refreshMemory();
+        break;
     }
   };
+  es.onerror = () => setStatus('Reconnecting…');
 }
 
-async function startDoomscroll() {
-  const payload = {
-    provider: document.getElementById('providerSelect').value,
-    model: document.getElementById('modelInput').value.trim() || null,
-    api_key: document.getElementById('apiKeyInput').value.trim() || null,
-    persona_id: document.getElementById('personaSelect').value,
-    max_posts: parseInt(document.getElementById('maxPostsInput').value, 10) || 6,
-    dry_run: document.getElementById('dryRunCheck').checked,
-    auto_post_after: document.getElementById('autoPostCheck').checked,
-    feed_mode: document.getElementById('feedModeSelect').value,
-  };
-  const res = await fetch('/api/session/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    alert(err.detail || 'Failed to start session');
-  }
+/* ---------- actions ---------- */
+async function ctaClick(){
+  const cta = $('cta'); cta.disabled = true;
+  try {
+    if (S.running) { await fetch('/api/session/stop', {method:'POST'}); return; }
+    const res = await fetch('/api/session/start', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({provider:S.provider, model:S.model || null, api_key:S.apiKey || null, persona_id:S.persona,
+        max_posts:S.maxPosts, dry_run:S.dryRun, auto_post_after:S.autoPost, feed_mode:S.feed})});
+    if (!res.ok) { const e = await res.json().catch(() => ({})); toast(e.detail || 'Failed to start session'); }
+  } finally { cta.disabled = false; }
 }
 
-async function stopDoomscroll() {
-  await fetch('/api/session/stop', { method: 'POST' });
+async function refreshMemory(){
+  const d = await (await fetch('/api/memory')).json();
+  $('memSub').textContent = `${d.stats.total_events} memories · ${d.stats.sessions} sessions`;
+  $('obs').innerHTML = d.obsessions.length
+    ? d.obsessions.slice(0, 40).map((o,i) => `<span class="chip" style="animation-delay:${i*25}ms">#${esc(o.topic)}<em>${o.mentions}×</em></span>`).join('')
+    : '<span style="color:var(--t3)">No obsessions formed yet.</span>';
+  S.posts = d.generated_posts || [];
+  $('dispCount').textContent = S.posts.length || '';
+  if (S.pIdx >= S.posts.length) S.pIdx = 0;
+  if (S.sheet === 'dispatch') renderPost(0);
 }
 
-async function refreshMemory() {
-  const res = await fetch('/api/memory');
-  const data = await res.json();
-  document.getElementById('memoryTotal').textContent = `${data.stats.total_events} memories • ${data.stats.sessions} runs`;
-
-  const obsEl = document.getElementById('obsessionsList');
-  obsEl.innerHTML = data.obsessions.length
-    ? data.obsessions.map(o => `<span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200">#${o.topic} <span class="text-rose-400">${o.mentions}x</span></span>`).join('')
-    : '<span class="text-slate-500">No obsessions formed yet.</span>';
-
-  const gal = document.getElementById('postsGallery');
-  gal.innerHTML = data.generated_posts.length
-    ? data.generated_posts.map(p => `
-      <div class="bg-slate-900/80 rounded-xl border border-slate-800 overflow-hidden flex flex-col">
-        <img src="${p.image_url}" class="w-full aspect-square object-cover" alt="${p.headline}" />
-        <div class="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
-          <div>
-            <div class="text-sm font-bold text-white">${p.headline}</div>
-            <p class="text-xs text-slate-400 mt-1">${p.caption}</p>
-          </div>
-          <div class="flex items-center justify-between pt-2">
-            <span class="text-[11px] ${p.published ? 'text-emerald-400' : 'text-amber-400'}">${p.published ? 'Published to IG' : 'Draft in Sandbox'}</span>
-            ${p.published ? '' : `<button onclick="publishPost(${p.id})" class="text-xs px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200">Publish to IG</button>`}
-          </div>
-        </div>
-      </div>`).join('')
-    : '<div class="text-xs text-slate-500">No dispatch posts generated yet.</div>';
+function openDispatch(){ S.pIdx = 0; renderPost(0); openSheet('dispatch'); }
+function navPost(d){ const n = S.pIdx + d; if (n < 0 || n >= S.posts.length) return; S.pIdx = n; renderPost(d); }
+function renderPost(d){
+  const b = $('dBody');
+  $('dPos').textContent = S.posts.length ? `${S.pIdx+1} / ${S.posts.length}` : '';
+  if (!S.posts.length) { b.innerHTML = '<div class="empty" style="width:420px">No dispatches yet. Finish a session to generate one.</div>'; return; }
+  const p = S.posts[S.pIdx];
+  b.innerHTML = `<div class="disp"><img src="${esc(p.image_url)}" alt="${esc(p.headline)}" />
+    <div class="col"><span class="tag ${p.published?'ok':'d'}">${p.published?'Published':'Draft'}</span>
+      <h3>${esc(p.headline)}</h3><p class="cap">${esc(p.caption)}</p>
+      ${p.published ? '' : `<button class="btn blue" style="align-self:flex-start" onclick="publishPost(${Number(p.id)})">Publish to Instagram</button>`}</div></div>`;
+  b.style.setProperty('--dx', (d > 0 ? 14 : d < 0 ? -14 : 0) + 'px');
+  b.classList.remove('fade'); void b.offsetWidth; b.classList.add('fade');
+}
+async function publishPost(id){
+  const ok = await confirmBox('Publish dispatch?', 'This posts to your logged-in Instagram account.');
+  if (!ok) { openSheet('dispatch'); return; }
+  toast('Publishing…');
+  const d = await (await fetch(`/api/posts/${id}/publish`, {method:'POST'})).json();
+  toast(d.message || (d.ok ? 'Published' : 'Publish failed'));
+  await refreshMemory(); renderPost(0); openSheet('dispatch');
 }
 
-async function publishPost(postId) {
-  if (!confirm('Publish this generated post to your logged-in Instagram account?')) return;
-  const res = await fetch(`/api/posts/${postId}/publish`, { method: 'POST' });
-  const data = await res.json();
-  alert(data.message || (data.ok ? 'Published!' : 'Failed'));
-  refreshMemory();
+/* ---------- remote login ---------- */
+function showRemote(d){
+  if (!d.screenshot_b64) return;
+  const img = $('remoteImg');
+  img.onload = () => { img.classList.add('show'); $('remotePh').style.opacity = 0; };
+  img.src = `data:image/jpeg;base64,${d.screenshot_b64}`;
+  $('remoteHint').textContent = d.logged_in ? 'Looks logged in — save the session to keep it.' : 'Click a field in the screenshot, then type below.';
+}
+async function openRemote(){
+  $('remoteHint').textContent = 'Launching Chromium in the sandbox…';
+  showRemote(await (await fetch('/api/browser/open', {method:'POST'})).json());
+}
+async function remoteClick(ev){
+  const img = ev.currentTarget, r = img.getBoundingClientRect();
+  const rip = document.createElement('span'); rip.className = 'ripple';
+  rip.style.left = (ev.clientX - r.left) + 'px'; rip.style.top = (ev.clientY - r.top) + 'px';
+  $('remoteBox').appendChild(rip); setTimeout(() => rip.remove(), 650);
+  // map rendered coords to the 1280x800 Playwright viewport
+  const x = ((ev.clientX - r.left) / r.width) * 1280, y = ((ev.clientY - r.top) / r.height) * 800;
+  showRemote(await (await fetch('/api/browser/click', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({x, y})})).json());
+  $('typeIn').focus();
+}
+async function remoteType(enter){
+  const inp = $('typeIn'), text = inp.value; inp.value = '';
+  showRemote(await (await fetch('/api/browser/type', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text, press_enter:enter})})).json());
+}
+async function saveRemote(){
+  const d = await (await fetch('/api/browser/save-session', {method:'POST'})).json();
+  setSession(d.ok);
+  $('remoteHint').textContent = d.ok ? `Session saved to persistent disk (logged_in=${d.logged_in}).` : 'Could not save session.';
+  if (d.ok) toast('Instagram session saved');
+}
+async function importSession(){
+  const res = await fetch('/api/browser/upload-session', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({storage_state_json: $('ssIn').value.trim()})});
+  const d = await res.json().catch(() => ({}));
+  if (res.ok) { setSession(true); closeSheet(); toast(d.message || 'Session imported'); }
+  else toast(d.detail || 'Import failed');
 }
 
-// --- Remote Login Modal ---
-function openLoginModal() {
-  document.getElementById('loginModal').classList.remove('hidden');
-  document.getElementById('loginModal').classList.add('flex');
-}
-function closeLoginModal() {
-  document.getElementById('loginModal').classList.add('hidden');
-  document.getElementById('loginModal').classList.remove('flex');
-}
-function showRemoteShot(b64, loggedIn) {
-  const img = document.getElementById('remoteImg');
-  img.src = `data:image/jpeg;base64,${b64}`;
-  img.classList.remove('hidden');
-  document.getElementById('remoteStatus').textContent = loggedIn
-    ? 'Looks logged in! Click "2. Save Session" to persist cookies.'
-    : 'Click on the username/password fields in the image, then use the Type box above.';
-}
-async function openRemoteBrowser() {
-  document.getElementById('remoteStatus').textContent = 'Launching Chromium in sandbox...';
-  const res = await fetch('/api/browser/open', { method: 'POST' });
-  const data = await res.json();
-  if (data.screenshot_b64) showRemoteShot(data.screenshot_b64, data.logged_in);
-}
-async function handleRemoteClick(ev) {
-  const img = ev.target;
-  const rect = img.getBoundingClientRect();
-  // Map rendered image coordinates to 1280x800 Playwright viewport
-  const x = ((ev.clientX - rect.left) / rect.width) * 1280;
-  const y = ((ev.clientY - rect.top) / rect.height) * 800;
-  const res = await fetch('/api/browser/click', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ x, y }),
-  });
-  const data = await res.json();
-  if (data.screenshot_b64) showRemoteShot(data.screenshot_b64, data.logged_in);
-}
-async function sendRemoteType(pressEnter) {
-  const inp = document.getElementById('remoteTypeInput');
-  const res = await fetch('/api/browser/type', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: inp.value, press_enter: pressEnter }),
-  });
-  inp.value = '';
-  const data = await res.json();
-  if (data.screenshot_b64) showRemoteShot(data.screenshot_b64, data.logged_in);
-}
-async function saveRemoteSession() {
-  const res = await fetch('/api/browser/save-session', { method: 'POST' });
-  const data = await res.json();
-  updateSessionBadge(data.ok);
-  document.getElementById('remoteStatus').textContent = data.ok
-    ? `Session saved to persistent disk! (logged_in=${data.logged_in})`
-    : 'Could not save session.';
-}
-async function uploadStorageState() {
-  const raw = document.getElementById('storageStatePaste').value.trim();
-  const res = await fetch('/api/browser/upload-session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ storage_state_json: raw }),
-  });
-  const data = await res.json();
-  if (res.ok) {
-    updateSessionBadge(true);
-    alert(data.message);
-  } else {
-    alert(data.detail || 'Import failed');
-  }
-}
-
-init();
+init().catch(e => { setStatus('Could not reach server'); console.error(e); });
 </script>
 </body>
 </html>
